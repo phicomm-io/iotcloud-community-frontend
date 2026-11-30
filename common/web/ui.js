@@ -329,12 +329,23 @@ function wifiPage(){
  const ssid=h('input',{id:'ssid',maxLength:32,required:true,autocomplete:'off'});
  const pass=h('input',{id:'wifiPassword',type:'password',maxLength:63,autocomplete:'new-password',placeholder:t('wifi.pass_ph')});
  const open=switchRow('openNetwork','wifi.open');
+ const auto=switchRow('wifiAutoReconnect','wifi.auto_reconnect','wifi.auto_reconnect_desc');
+ const autoInput=auto.querySelector('input');autoInput.checked=true;
+ // Only products whose firmware reports the field support the toggle.
+ let autoSupported=false;auto.hidden=true;
  const scanBtn=h('button',{type:'button',class:'btn',id:'scan'},icon('auto'),h('span',{i18n:'wifi.scan'}));
  const form=h('form',{id:'wifiForm',class:'stack'},
   fieldRow('wifi.ssid',h('div',{class:'row'},h('div',{class:'grow'},ssid),scanBtn)),list,
-  fieldRow('wifi.password',pass),open,
+  fieldRow('wifi.password',pass),open,auto,
   h('div',{class:'form-actions'},h('button',{class:'btn primary',type:'submit'},h('span',{i18n:'wifi.save'}))),info('wifi.hint'));
  open.querySelector('input').onchange=e=>{pass.disabled=e.target.checked;};
+ // Saves on its own so the toggle works without rejoining the network.
+ autoInput.onchange=async()=>{
+  if(!autoSupported)return;
+  autoInput.dataset.touched='1';const enabled=autoInput.checked;
+  try{await command('config.set',{section:'wifi',values:{auto_reconnect:enabled}});autoInput.dataset.touched='';toast(t(enabled?'wifi.auto_reconnect_on':'wifi.auto_reconnect_off'));}
+  catch(e){autoInput.dataset.touched='';autoInput.checked=!enabled;toast(e.message||String(e),true);}
+ };
  scanBtn.onclick=()=>run(scanBtn,()=>scanNetworks(net=>{
   list.replaceChildren(...net.slice().sort((a,b)=>b.rssi-a.rssi).map(n=>h('button',{type:'button',class:'item',style:'cursor:pointer;text-align:left;font:inherit;color:inherit;width:100%',
    onclick:()=>{ssid.value=n.ssid;open.querySelector('input').checked=n.security===0;pass.disabled=n.security===0;list.hidden=true;pass.focus();}},
@@ -342,11 +353,18 @@ function wifiPage(){
   list.hidden=false;
   if(!net.length)throw Error(t('wifi.none'));
  }),null);
- onSubmit(form,()=>api('/wifi/config',{ssid:ssid.value,password:pass.value,open_network:open.querySelector('input').checked}),'wifi.verifying');
+ onSubmit(form,()=>{
+  const payload={ssid:ssid.value,password:pass.value,open_network:open.querySelector('input').checked};
+  if(autoSupported)payload.auto_reconnect=autoInput.checked;
+  return api('/wifi/config',payload);
+ },'wifi.verifying');
  return {el:h('div',{class:'stack'},pageHead('nav.wifi','wifi.lead'),sum,card('wifi.change',null,form)),
-  status(s){sum.replaceChildren(summary([['wifi.status',s.wifi_connected?t('state.connected'):s.ap_active?t('state.hotspot'):t('state.connecting'),s.wifi_connected?'ok':s.ap_active?'warn':'bad'],
+  status(s){autoSupported=s.wifi_auto_reconnect!==undefined;auto.hidden=!autoSupported;
+   if(autoSupported&&!autoInput.dataset.touched)autoInput.checked=s.wifi_auto_reconnect!==false;
+   sum.replaceChildren(summary([['wifi.status',s.wifi_connected?t('state.connected'):s.ap_active?t('state.hotspot'):t('state.connecting'),s.wifi_connected?'ok':s.ap_active?'warn':'bad'],
    ['wifi.ssid',s.ssid||'—'],['wifi.ip',s.ip||'—'],s.ap_active?['wifi.ap',s.ap_name]:['wifi.saved_password',t(s.wifi_password_set?'common.yes':'common.no')]]));},
-  init(s){ssid.value=s.ssid||'';}};
+  init(s){ssid.value=s.ssid||'';autoSupported=s.wifi_auto_reconnect!==undefined;auto.hidden=!autoSupported;
+   if(autoSupported&&!autoInput.dataset.touched)autoInput.checked=s.wifi_auto_reconnect!==false;}};
 }
 function mqttImportPanel(dev,fields){
  const box=h('section',{class:'card stack',id:'mqttImport',hidden:!importTicket&&!importInvalid});
