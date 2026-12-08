@@ -62,12 +62,27 @@ const addForm=reactive({mac:'',model:'tc1',version:'v2'});
 const lanConnections=reactive({}),lanStates=reactive({}),devicePreferences=reactive({});
 const sensorFeeds=reactive({});
 const webPasswords=new Map();let preferenceScope='';
-const transport=createDeviceTransport({records:lanConnections,onStatus:(key,state)=>{const snapshot=statusSnapshot(state);if(snapshot)lanStates[key]={...(lanStates[key]?.hubPower?{hubPower:lanStates[key].hubPower}:{}),...snapshot,available:true,lan_connected:true};}});
+const transport=createDeviceTransport({records:lanConnections,onStatus:(key,state)=>{
+ const snapshot=statusSnapshot(state);
+ if(!snapshot)return;
+ const power=lanStates[key]?.hubPower;
+ lanStates[key]={...(power?{hubPower:power}:{}),...snapshot,available:true,lan_connected:true};
+ if(power?.report_interval_ms!==undefined)lanStates[key].hubPower=power;
+}});
 const ownerHub=computed(()=>hubMode&&!localMode&&!thirdParty.value);
 const hubClient=hubMode?createHubDeviceClient({request:api,onStatus:(key,snapshot)=>{states[key]={...snapshot,capabilities:states[key]?.capabilities,available:true,hub_connected:true};},onCapabilities:(key,caps)=>{(states[key]||={}).capabilities=caps;}}):null;
 const viewStates=computed(()=>Object.fromEntries(list.value.map(d=>{
  const k=deviceKey(d),mqtt=states[k]||{},lan=lanStates[k];
- if(!lanConnections[k]?.ready)return [k,mqtt];
+ if(!lanConnections[k]?.ready){
+  const owner=d.mqtt_username||d.username||connection.username;
+  const power=sensorFeeds[owner+':'+d.mac]?.powerSample;
+  const queried=mqtt.hubPower;
+  if(['tc1','s30-v1b'].includes(d.model)&&power&&
+     (queried?.report_interval_ms===undefined||power.receivedAt>queried.receivedAt)){
+   return [k,{...mqtt,reportedPower:power}];
+  }
+  return [k,mqtt];
+ }
  // DAIKIN publishes complete sensor snapshots every 5 s; a LAN probe runs
  // every 30 s. An older LAN snapshot must not hide fresh MQTT measurements.
  return [k,d.model==='daikin'&&mqtt.sensorAt>lan?.sensorAt
@@ -209,7 +224,7 @@ function disconnect(){busy.value=false;mqttStatus.clear();for(const {reply,timeo
 function subscribe(){
  if(demoMode)return;
  const owners=new Set([connection.username,...list.value.map(d=>d.mqtt_username||d.username||connection.username)]);
- for(const owner of owners){client?.subscribe(`phicomm/v2/${owner?userKey(owner):'local'}/discovery/+`,{qos:1});if(list.value.some(d=>d.model==='m1'&&d.version==='v2')){client?.subscribe(typedSensorTopic(owner),{qos:0});client?.subscribe(sensorMetadataTopic(owner),{qos:1});}}
+ for(const owner of owners){client?.subscribe(`phicomm/v2/${owner?userKey(owner):'local'}/discovery/+`,{qos:1});if(list.value.some(d=>['m1','tc1','s30-v1b'].includes(d.model)&&d.version==='v2')){client?.subscribe(typedSensorTopic(owner),{qos:0});client?.subscribe(sensorMetadataTopic(owner),{qos:1});}}
  for(const d of list.value.filter(d=>!d.status||d.status==='active'))client?.subscribe(topics(d),{qos:1},(e,g)=>{if(e||g?.some(x=>x.qos===128))error.value=t('p.d5aa311ed18a');});
 }
 function receiveDeviceMessage(topic,payload,packet){
@@ -225,7 +240,7 @@ function receiveDeviceMessage(topic,payload,packet){
   if(d.model!==announcement.model)return;
   const changed=d.firmware_version!==announcement.firmware_version||d.variant!==announcement.variant||d.wire_format!==announcement.wire_format;
   Object.assign(d,{wire_format:announcement.wire_format,wire_version:announcement.wire_version,firmware_version:announcement.firmware_version,variant:announcement.variant});
-  if(changed){mqttStatus.invalidate(d);const state=states[deviceKey(d)];if(state)delete state.capabilities;delete sensorFeeds[owner+':'+mac];if(sensorFeeds[mac]?.username===owner)delete sensorFeeds[mac];for(const [id,pending] of replies)if(pending.key===deviceKey(d)){clearTimeout(pending.timeout);replies.delete(id);pending.reply({code:'identity_changed',message:'Device firmware changed; refresh the page'});}}
+  if(changed){mqttStatus.invalidate(d);const state=states[deviceKey(d)];if(state){delete state.capabilities;delete state.hubPower;}if(lanStates[deviceKey(d)])delete lanStates[deviceKey(d)].hubPower;delete sensorFeeds[owner+':'+mac];if(sensorFeeds[mac]?.username===owner)delete sensorFeeds[mac];for(const [id,pending] of replies)if(pending.key===deviceKey(d)){clearTimeout(pending.timeout);replies.delete(id);pending.reply({code:'identity_changed',message:'Device firmware changed; refresh the page'});}}
   updateConnections();if(thirdParty.value)localStorage.setItem(guestKey(),JSON.stringify(list.value));sendTo(d,'status.get');return;
  }
  for(const d of list.value){const state=states[deviceKey(d)] ||= {};if(!applyMessage(d,state,topic,payload))continue;mqttStatus.observe(d,topic,payload,packet);if(state.ip)updateConnections();if(topic.endsWith('/result')){const pending=replies.get(state.result?.request_id);if(pending&&pending.key===deviceKey(d)){clearTimeout(pending.timeout);replies.delete(state.result.request_id);pending.reply(state.result);}delete state.pending?.[state.result?.request_id];}break;}
