@@ -33,3 +33,22 @@ test('night PM retains real sample age while communication and declared expiry r
  apply(feeds,'metadata',{...meta,descriptor_revision:3});
  apply(feeds,'state',{...state,descriptor_revision:3,sequence:10,sensors:{pm25:{value:12,valid:true,age_ms:1800000,max_age_ms:3600000}}});apply(feeds,'state',{...state,descriptor_revision:3,sequence:10,sensors:{}},{now:2000});assert.equal(feeds['alice:'+id].receivedAt,1000);
 });
+
+test('live displayed power has independent age and retained replay does not renew it',async()=>{
+ const {hubPowerReading}=await import('./hubMeter.js');
+ const feeds={},key='alice:'+id;
+ apply(feeds,'metadata',{...descriptor,fields:{power:{name:'Power',type:'number',unit:'W'}}},{retained:true});
+ const sample={...state,sensors:{power:{value:null,valid:false,age_ms:14000}},power_sample:{watts:1.4,age_ms:14000,report_interval_ms:15000}};
+ const reading=now=>hubPowerReading({hubPower:null,reportedPower:feeds[key].powerSample},now);
+ apply(feeds,'state',sample,{retained:true});
+ assert.equal(reading(1000),null);
+ apply(feeds,'state',sample);
+ assert.equal(reading(1000),1.4);
+ assert.deepEqual(feeds[key].sensors,{});
+ apply(feeds,'state',{...sample,sequence:2,power_sample:{...sample.power_sample,age_ms:19000}},{now:6000});
+ apply(feeds,'state',{...sample,sequence:2},{now:10000});
+ assert.equal(reading(16999),1.4);
+ assert.equal(reading(17000),null);
+ apply(feeds,'state',{...sample,sequence:3,power_sample:{watts:0,age_ms:0,report_interval_ms:15000}},{now:18000});
+ assert.equal(reading(18000),0);
+});

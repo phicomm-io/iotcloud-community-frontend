@@ -57,13 +57,27 @@ for(const id of ['ledEnabled','ledEnabledDevice'])$(id).onchange=e=>run(null,()=
 
 /* ---------- Home: power trend ---------- */
 const powerHistory=[];
+let powerExpiry;
+function renderPower(data){
+ clearTimeout(powerExpiry);
+ const reported=Object.hasOwn(data,"power_sample");
+ const sample=data.power_sample||{};
+ const remaining=reported?2*sample.report_interval_ms-sample.age_ms:15000;
+ const watts=reported?sample.watts:data.power_watts;
+ const valid=Number.isFinite(watts)&&watts>=0&&remaining>0&&(!reported||
+  Number.isInteger(sample.age_ms)&&sample.age_ms>=0&&Number.isInteger(sample.report_interval_ms)&&sample.report_interval_ms<=3600000);
+ $('watts').firstChild.textContent=valid?watts.toFixed(1):'—';
+ if(valid)powerExpiry=setTimeout(()=>$('watts').firstChild.textContent='—',remaining);
+ return valid?watts:null;
+}
 async function pollPower(){
  try{
   if(document.hidden||$('homePage').hidden)return;
   const p=await api('/power');
-  $('watts').firstChild.textContent=Number(p.power_watts||0).toFixed(1);
+  const watts=renderPower(p);
   $('energy').textContent=(p.energy_kwh<1?(p.energy_kwh*1000).toFixed(1)+' Wh':p.energy_kwh.toFixed(3)+' kWh');
-  powerHistory.push(Number(p.power_watts)||0);if(powerHistory.length>60)powerHistory.shift();
+  if(watts===null)return;
+  powerHistory.push(watts);if(powerHistory.length>60)powerHistory.shift();
   const values=powerHistory;
   const max=Math.max(...values,1),min=Math.min(...values),top=max*1.25;
   $('peak').textContent=max+' W';$('sparkRange').textContent=min+'–'+max+' W';
