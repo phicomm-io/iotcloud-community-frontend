@@ -37,6 +37,10 @@ test('DAIKIN uses shared metric scales, optional HCHO and expiring live data',()
   now+=20000;for(const fn of ticks)fn();assert.equal(card('pm25').querySelector('.num').textContent,'—');
   assert.equal(card('pm10').querySelector('.num').textContent,'—');
   assert.equal(w.document.querySelector('[data-indicator="tvoc"]').dataset.active,'false');
+  w.UI.device.onStatus({...state,sensors:{...state.sensors,pm25:{valid:true,value:21,age_ms:30000,max_age_ms:120000}}});
+  assert.equal(card('pm25').querySelector('.num').textContent,'21','slow PM samples stay fresh within max_age_ms');
+  w.UI.device.onStatus({...state,sensors:{...state.sensors,pm25:{valid:true,value:21,age_ms:130000,max_age_ms:120000}}});
+  assert.equal(card('pm25').querySelector('.num').textContent,'—','samples older than max_age_ms expire');
   w.UI.device.onStatus({...state,sensors:{...state.sensors,formaldehyde:{valid:true,value:.012,age_ms:0}}});
   assert.equal(card('formaldehyde').hidden,false);assert.equal(card('formaldehyde').querySelector('.num').textContent,'0.012');
   assert.ok(w.document.querySelector('[data-indicator="formaldehyde"]'));assert.equal(w.document.querySelector('[data-indicator="tvoc"]'),null);
