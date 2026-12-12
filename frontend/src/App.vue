@@ -36,7 +36,7 @@ const iconURL=import.meta.env.BASE_URL+'icons/iotcloud.svg';
 const demoMode=import.meta.env.VITE_DEMO === '1';
 function syncDemoDevice(device){
  const runtime=window.PhicommDemo.devices.get(device.mac);
- states[deviceKey(device)]={...structuredClone(runtime.state),available:true,sensorAt:now.value};
+ states[deviceKey(device)]={...runtime.snapshot(),available:true,sensorAt:now.value};
 }
 
 const route=useRoute(),router=useRouter();
