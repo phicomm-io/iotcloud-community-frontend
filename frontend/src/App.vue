@@ -34,7 +34,11 @@ import InstallApp from './components/InstallApp.vue';
 
 const iconURL=import.meta.env.BASE_URL+'icons/iotcloud.svg';
 const demoMode=import.meta.env.VITE_DEMO === '1';
-const demoDevices=demoMode?Object.fromEntries(['tc1','m1','a1','daikin','s30-v1b','daikin-g3'].map((m,i)=>['aabbccddee0'+(i+1),window.PhicommDemo.create(m)])):null;
+function syncDemoDevice(device){
+ const runtime=window.PhicommDemo.devices.get(device.mac);
+ states[deviceKey(device)]={...structuredClone(runtime.state),available:true,sensorAt:now.value};
+}
+
 const route=useRoute(),router=useRouter();
 const localMode=route.name==='Local';
 const installApp=ref(null),listReady=ref(false);
@@ -90,6 +94,7 @@ const viewStates=computed(()=>Object.fromEntries(list.value.map(d=>{
 })));
 const activeConnected=computed(()=>!!active.value&&(connected.value||lanConnections[deviceKey(active.value)]?.ready));
 function updateConnections(force=false){
+ if(demoMode)return;
  const scope=localMode?localScope():scopeKey()+':'+connectionOwner();
  if(scope!==preferenceScope){if(preferenceScope)for(const k of Object.keys(states))delete states[k];transport.retain([]);webPasswords.clear();for(const k of Object.keys(lanStates))delete lanStates[k];for(const k of Object.keys(devicePreferences))delete devicePreferences[k];preferenceScope=scope;}
  if(ownerHub.value){transport.retain([]);hubClient.retain(list.value);return;}
@@ -105,6 +110,7 @@ function saveConnection(d,values,done){
  try{const key=deviceKey(d);devicePreferences[key]=savePreference(preferenceScope,key,{...devicePreferences[key],...values});webPasswords.set(key,values.password);transport.configure(key,d,devicePreferences[key],values.password);transport.probe(key,true);done();}catch(e){done(e.message);}
 }
 async function deviceResource(path,options,done){
+ if(demoMode){done({error:t('demo.networkBlocked')});return;}
  const target=active.value;if(!target){done({error:t('backup.device_changed')});return;}
  try{
   if(ownerHub.value){
@@ -116,6 +122,7 @@ async function deviceResource(path,options,done){
  }catch(error){done({error:error.message});}
 }
 async function uploadDevice(file,rescue,progress,done,registerAbort,conversion){
+ if(demoMode){done({status:0,text:t('demo.networkBlocked')});return;}
  const target=active.value;if(!target){done({status:0,text:t('p.fdbefb8e29e6')});return;}
  if(ownerHub.value){
   if(!target.self||conversion){done({status:0,text:t('hub.remoteFiles')});return;}
@@ -193,7 +200,17 @@ async function mqttCommand(request,reply,target=active.value,{timeoutMs=20000}={
   });
  }
 
- if(demoMode&&target){const data=demoDevices[target.mac].command(request.action,request.params);Object.assign(states[deviceKey(target)]||={},demoDevices[target.mac].state);reply({code:request.action.endsWith('.get')?'ok':'accepted',data});return;}
+ if(demoMode){
+  const runtime=window.PhicommDemo.devices.get(target?.mac);
+  if(!runtime){reply({code:'offline',message:t('p.4d62b8d69d9d')});return;}
+  let data;
+  try{data=runtime.command(request.action,request.params);}
+  catch(error){reply({code:error.message,message:error.message});return;}
+  if(request.action==='capabilities.get')Object.assign(data,{ota_upload:false,config_backup:false,config_recovery:false});
+  syncDemoDevice(target);
+  reply({code:request.action.endsWith('.get')?'ok':'accepted',data});
+  return;
+ }
  if(!connected.value||!target){reply({code:'offline',message:t('p.2779217ebc7d')});return;}
  if(target.version==='v1'){legacyRequest(request,reply,target);return;}
  const complete=result=>reply(mqttStatus.reply(target,request,result));
@@ -253,6 +270,10 @@ async function refresh(){
   const records=localMode?savedLocalDevices():thirdParty.value?localDevices(guestStorage).map(d=>({...d,username:connection.username})):await api('/devices');
   const next=records.map(ownerHub.value?hubDeviceEntry:deviceEntry);
   if(ownerHub.value){const previous=new Map(list.value.map(d=>[deviceKey(d),d]));for(const d of next)if(previous.has(deviceKey(d))&&hubDeviceIdentity(previous.get(deviceKey(d)))!==hubDeviceIdentity(d))delete states[deviceKey(d)];}
+  if(demoMode){
+   for(const key of Object.keys(states))if(!window.PhicommDemo.devices.has(key))delete states[key];
+   next.forEach(syncDemoDevice);
+  }
   list.value=next;
   if(!list.value.some(d=>deviceKey(d)===selected.value))selected.value=list.value[0]?deviceKey(list.value[0]):'';
   if(ownerHub.value)connected.value=true;else if(connected.value)subscribe();
@@ -293,7 +314,7 @@ function pollListMeters(){
   deviceCommand({action:'power.get'},()=>{},d,{timeoutMs:4500}).catch(()=>{}).finally(()=>meterPolls.delete(key));
  }
 }
-function connect(){if(demoMode){connected.value=true;busy.value=false;for(const d of list.value)Object.assign(states[deviceKey(d)]||={},demoDevices[d.mac].state);return;}if(!thirdParty.value&&connection.password)rememberLogin(account.username,connection.password);disconnect();error.value='';if(location.protocol==='https:'&&!connection.host.startsWith('wss://')){error.value=t('p.22211d965247');return;}if(!/^wss?:\/\//.test(connection.host)){error.value=t('p.5da207244bf4');return;}busy.value=true;
+function connect(){if(demoMode){connected.value=true;busy.value=false;return;}if(!thirdParty.value&&connection.password)rememberLogin(account.username,connection.password);disconnect();error.value='';if(location.protocol==='https:'&&!connection.host.startsWith('wss://')){error.value=t('p.22211d965247');return;}if(!/^wss?:\/\//.test(connection.host)){error.value=t('p.5da207244bf4');return;}busy.value=true;
  client=mqtt.connect(connection.host,{username:connection.username,password:connection.password,clientId:'web_'+requestId(),connectTimeout:5000,reconnectPeriod:3000,clean:true});
  client.on('connect',()=>{connected.value=true;busy.value=false;subscribe();pollListMeters();track('mqtt_connect',thirdParty.value?'/guest':'/');});
  client.on('close',()=>{mqttStatus.clear();connected.value=false;busy.value=false;});client.on('error',()=>{error.value=t('p.cc9962611a5b');busy.value=false;});
@@ -332,7 +353,7 @@ function legacyRequest({action,params={}},reply,d){
 function sendTo(d,action,params={}){deviceCommand({action,params},r=>{if(!['ok','accepted'].includes(r.code))error.value=r.message||r.code;},d);}
 async function localConnected(d){await refresh();selected.value=deviceKey(d);updateConnections(true);page.value='home';}
 async function changeMode(){if(localMode){connection.host='';await refresh();return;}transport.retain([]);for(const k of Object.keys(lanStates))delete lanStates[k];for(const k of Object.keys(states))delete states[k];Object.assign(deviceBroker,{host:'',port:'',hub:false});disconnect();notice.value='';error.value='';if(ownerHub.value){Object.assign(connection,{host:'',username:account.mqttUsername||account.username,password:''});await refresh();pollHubStates();return;}if(thirdParty.value){Object.assign(connection,{host:`${location.protocol==='https:'?'wss':'ws'}://${location.host}/mqtt`,username:'',password:''},JSON.parse(localStorage.getItem('tmcp_broker')||'{}'));}else{const s=await api('/register/status');try{const u=new URL(s.mqtt_uri.includes('://')?s.mqtt_uri:'mqtt://'+s.mqtt_uri);if(u.protocol==='mqtt:'&&u.hostname&&!u.username&&!u.password)Object.assign(deviceBroker,{host:u.hostname,port:Number(u.port||1883),hub:s.hub===true&&u.hostname===location.hostname&&Number(u.port||1883)===1883});}catch{}Object.assign(connection,{host:server.mqttWS||s.mqtt_ws_uri||`${location.protocol==='https:'?'wss':'ws'}://${location.host}/mqtt`,username:account.mqttUsername||account.username,password:account.password||savedPassword(account.username)});}await refresh();if(demoMode||(autoConnect(connectionOwner())&&connection.password))connect();}
-async function add(){try{const d=deviceEntry({...addForm,version:addForm.model==='tc1'?addForm.version:'v2',...(thirdParty.value?{username:connection.username}:{})});if(thirdParty.value){if(list.value.some(x=>x.mac===d.mac))throw Error(t('p.bf5557c8f16a'));localStorage.setItem(guestKey(),JSON.stringify([...list.value,d]));}else await api('/devices',{method:'POST',body:JSON.stringify(d)});await refresh();addForm.mac='';}catch(e){error.value=e.message;}}
+async function add(){try{const d=deviceEntry({...addForm,version:addForm.model==='tc1'?addForm.version:'v2',...(thirdParty.value?{username:connection.username}:{})});if(thirdParty.value){if(list.value.some(x=>x.mac===d.mac))throw Error(t('p.bf5557c8f16a'));localStorage.setItem(guestKey(),JSON.stringify([...list.value,d]));}else await api('/devices',{method:'POST',body:JSON.stringify(d)});await refresh();error.value='';addForm.mac='';}catch(e){error.value=e.message;}}
 async function remove(d){if(!confirm(t('p.4c8411974d35',{v0:(d.mac)})))return;try{client?.unsubscribe(topics(d));if(thirdParty.value)localStorage.setItem(guestKey(),JSON.stringify(list.value.filter(x=>deviceKey(x)!==deviceKey(d))));else await api(`/devices/${d.namespace?'scoped/':''}${d.mac}${d.namespace?'?mqtt_username='+encodeURIComponent(d.mqtt_username||d.username):''}`,{method:'DELETE'});await refresh();}catch(e){error.value=e.message;}}
 async function logout(){transport.retain([]);webPasswords.clear();try{await api('/auth/logout',{method:'POST',body:'{}'});}catch(e){error.value=e.message;}account.username=null;account.mqttUsername=null;account.isAdmin=false;account.aliases=[];account.githubLogin='';account.password='';forgetLogin();disconnect();await router.replace('/login');}
 async function changeMQTTPassword(values){try{await api('/auth/mqtt-password',{method:'POST',body:JSON.stringify({current_password:values.current,password:values.password})});account.password=values.password;rememberLogin(account.username,values.password);if(!thirdParty.value){connection.password=values.password;connect();}notice.value=t('p.14c896de34db');}catch(e){error.value=e.message;}}

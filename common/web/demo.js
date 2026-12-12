@@ -123,7 +123,7 @@ const create=demoModel=>{
   }
   if(action==='capabilities.get')return {model,actions,...(model==='s30-v1b'?{outlet_count:1,ota_upload:false,ota_url_max:127,config_backup:false,config_recovery:false}:{}),...(model==='a1'?{button_keys:['power','wifi','combination'],schedule_countdown:true}:model==='daikin'?{indicator_rules_supported:true}:{})};
   if(action==='config.get')return structuredClone(state);
-  if(model==='s30-v1b'&&action==='power.get')return {power_watts:state.power_watts,energy_kwh:state.energy_kwh,metering:state.metering};
+  if(action==='power.get')return {...fixtures[action],power_watts:state.power_watts,energy_kwh:state.energy_kwh,metering:state.metering};
   if(action==='config.set'){
    if(Object.hasOwn(p.values||{},'name'))customName=true;
    const names=p.values?.names||p.values?.socket_names;
@@ -134,7 +134,13 @@ const create=demoModel=>{
    else Object.assign(state,p.values||{});
    if(p.values?.names)state.socket_names=p.values.names;
   }
-  if(action==='outlet.set'){if(p.index===undefined)state.socket_states.fill(!!p.on);else state.socket_states[p.index]=p.toggle?!state.socket_states[p.index]:!!p.on;}
+  if(action==='outlet.set'){
+   if(p.index===undefined)state.socket_states.fill(!!p.on);
+   else state.socket_states[p.index]=p.toggle?!state.socket_states[p.index]:!!p.on;
+   const count=state.socket_states.filter(Boolean).length;
+   state.power_watts=count*(model==='s30-v1b'?36:12);
+   if(state.metering)Object.assign(state.metering,{active_power:state.power_watts,current:count ? 0.167 : 0});
+  }
   if(action==='display.set')state.brightness_requested=Math.round(p.brightness/25);
   if(action==='fan.mode.set'||action==='fan.mode.toggle'){
    state.fan_mode=action==='fan.mode.toggle'?(state.fan_mode==='auto'?'manual':'auto'):p.mode;
@@ -153,7 +159,13 @@ const create=demoModel=>{
    state.percentage=state.applied_speed=state.fan_on?(state.fan_mode==='auto'?Math.max(fixtures['linkage.get'].min_speed,Math.min(state.auto_max_speed,fixtures['linkage.get'].fallback_speed)):state.requested_speed):0;
    state.fan_state=state.fan_on?(state.percentage?'running':'idle'):'off';
   }
-  if(action==='light.set'){Object.assign(state,p);if(p.toggle)state.light_on=!state.light_on;}
+  if(action==='light.set'){
+   if(p.brightness!==undefined)state.brightness=Math.round(p.brightness*255/100);
+   if(p.color)Object.assign(state,{red:p.color.r,green:p.color.g,blue:p.color.b});
+   if(p.always_on!==undefined)state.led_always_on=p.always_on;
+   state.led_enabled=p.toggle?!state.led_enabled:(p.enabled??p.on??state.led_enabled);
+   state.light_on=state.led_enabled;
+  }
   if(action==='child_lock.set')state.child_lock=p.toggle?!state.child_lock:!!p.on;
   if(action==='indicator.set'){if(model==='daikin')state.indicator_enabled=!!p.enabled;else state.led_enabled=p.toggle?!state.led_enabled:!!(p.enabled??p.on);}
   if(action==='schedules.put'){const item={...p,id:p.id||nextScheduleId++,state:'waiting',remaining_seconds:p.seconds||0,started:performance.now()},i=schedule.items.findIndex(x=>x.id===p.id);if(i>=0)schedule.items[i]=item;else schedule.items.push(item);}
