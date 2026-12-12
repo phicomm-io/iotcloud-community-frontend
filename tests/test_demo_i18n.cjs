@@ -31,3 +31,20 @@ test('standalone demo banner uses the page i18n and refreshes translated default
   await command('config.set',{section:'device',values:{name:'My device'}});w.I18N.set('en');assert.equal((await command('status.get')).name,'My device');
  }finally{dom.window.close();}
 });
+
+test('night limits use the device weekday across midnight and release at the end',()=>{
+ let now=Date.parse('2026-12-07T17:00Z'); // Tuesday 01:00 in UTC+8
+ const context={window:{},structuredClone,performance,Date:class extends Date{static now(){return now;}}};
+ vm.runInNewContext(source,context);
+ const {create}=context.window.PhicommDemo,a1=create('a1'),m1=create('m1');
+ const period={days:1,start:1320,end:420,fan:1,max_speed:30,light:1,brightness:64};
+ for(const device of [a1,m1])device.command('night.set',{windows:[period]});
+ assert.equal(a1.command('status.get').applied_speed,30);
+ assert.equal(a1.snapshot().brightness,64);
+ assert.equal(m1.snapshot().brightness_requested,1);
+ a1.command('fan.set',{speed:80});
+ assert.equal(a1.snapshot().applied_speed,30);
+ now=Date.parse('2026-12-07T23:00Z');
+ assert.equal(a1.snapshot().applied_speed,80);
+ assert.equal(m1.snapshot().brightness_requested,3);
+});
