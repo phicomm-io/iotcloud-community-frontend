@@ -337,6 +337,8 @@ const messages = {
   "pages.site": ["Website", "官网统计"],
   "pages.help": ["phicomm-io.github.io · China node · UTC+8", "phicomm-io.github.io · 国内节点 · 北京时间"],
   "pages.note": ["Visitors are counted by anonymous browser ID. Visits expire after 30 minutes of inactivity. Downloads count link clicks. Events are kept for 90 days, then only daily totals remain.", "访客按匿名浏览器标识去重。连续 30 分钟无操作后计为新访问。下载按链接点击统计。明细保留 90 天，之后仅保留每日汇总。"],
+  "pages.countries": ["Countries and regions", "国家和地区"],
+  "pages.unknown": ["Unknown", "未知"],
   "pages.downloaders": ["Download visitors", "点击下载人数"],
   "pages.clicks": ["Download clicks", "下载点击次数"],
   "pages.cloud": ["Cloud link visitors", "云平台入口人数"],

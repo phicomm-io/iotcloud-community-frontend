@@ -1,5 +1,5 @@
 <script setup>
-import {t} from '../i18n.js';
+import {language, t} from '../i18n.js';
 
 import {ref,onMounted,onBeforeUnmount,computed} from 'vue';
 import {api} from '../account';
@@ -38,6 +38,7 @@ const uv = t('p.cb67b74b1249'), pv = t('p.cdf0bd9bccd4'), visits = t('p.0339c61f
 const clicks = t('pages.clicks');
 const websiteGroups = [
   ['pages', t('p.25674bd5909c'), pv], ['referrers', t('p.c8f605887106'), visits],
+  ['countries', t('pages.countries'), uv],
   ['variants', t('pages.variants'), clicks], ['kinds', t('pages.kinds'), clicks],
   ['versions', t('pages.versions'), clicks], ['channels', t('pages.channels'), clicks],
   ['actions', t('pages.actions'), uv], ['screens', t('p.dc6c27920234'), uv],
@@ -52,7 +53,9 @@ const metrics = computed(() => website.value ? [
 ]);
 const deviceNames = {tc1:'TC1', a1:'A1', m1:'M1', s30:'S30M-V1B', 'daikin-g1':'DAIKIN G1', daikin:'DAIKIN G2', 'daikin-g3':'DAIKIN G3'};
 const labels = {iotcloud:t('pages.platform'), github:'GitHub', rbl:'RBL', stock_ua:'STOCK_UA', 'mcu-ota':'M1 OTA'};
+const regions = computed(() => Intl.DisplayNames && new Intl.DisplayNames([language.value], {type:'region'}));
 function rowName(key, name) {
+  if (key === 'countries') return name ? regions.value?.of(name) || name : t('pages.unknown');
   if (!website.value || key === 'screens') return names[name] || name;
   if (key === 'pages' && name === '/') return t('pages.home');
   if (key === 'referrers' && !name) return t('pages.direct');
@@ -89,7 +92,7 @@ function width(rows,count){return Math.max(2,Math.round(count/Math.max(1,...rows
   <p v-else class="analytics-empty help">{{t('p.d82eadffb8c6')}}</p>
  </section>
  <div class="analytics-breakdowns"><section v-for="[key,title,hint] in (website ? websiteGroups : platformGroups)" :key="key" class="card"><header><h3>{{title}}</h3><p class="help">{{hint}}</p></header><ul v-if="data[key].length"><li v-for="row in data[key]" :key="row.name"><div class="analytics-row-fill" :style="{width:width(data[key],row.count)}"></div><span>{{rowName(key,row.name)}}</span><b>{{row.count.toLocaleString()}}</b></li></ul><p v-else class="analytics-empty help">{{t('p.d82eadffb8c6')}}</p></section></div>
- <p class="help analytics-note">{{t(website ? 'pages.note' : 'p.c1de5f5e31a8')}}</p>
+ <p class="help analytics-note">{{t(website ? 'pages.note' : 'p.c1de5f5e31a8')}} <a v-if="website" href="https://db-ip.com" target="_blank" rel="noopener noreferrer">IP Geolocation by DB-IP</a></p>
  </template><p v-else-if="!error" role="status" class="help">{{t('p.76d0853695be')}}</p>
 </section>
 </template>
