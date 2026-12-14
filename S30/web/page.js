@@ -57,8 +57,20 @@ for(const id of ['ledEnabled','ledEnabledDevice'])$(id).onchange=e=>run(null,()=
 /* ---------- Home: power trend ---------- */
 const powerHistory=[];
 let meterStatusKey='s30.no_sample';
+let powerExpiry;
+function renderPower(data){
+ clearTimeout(powerExpiry);
+ const reported=Object.hasOwn(data,"power_sample");
+ const sample=data.power_sample||{};
+ const remaining=reported?2*sample.report_interval_ms-sample.age_ms:15000;
+ const watts=reported?sample.watts:data.power_watts;
+ const valid=Number.isFinite(watts)&&watts>=0&&remaining>0&&(!reported||
+  Number.isInteger(sample.age_ms)&&sample.age_ms>=0&&Number.isInteger(sample.report_interval_ms)&&sample.report_interval_ms<=3600000);
+ $('watts').firstChild.textContent=valid?watts.toFixed(1):'—';
+ if(valid)powerExpiry=setTimeout(()=>$('watts').firstChild.textContent='—',remaining);
+ return valid?watts:null;
+}
 function clearMeter(){
- $('watts').firstChild.textContent='—';
  for(const id of ['voltage','current','energy'])$(id).textContent='—';
  meterStatusKey='s30.no_sample';$('meterStatus').textContent=t(meterStatusKey);$('meterLive').classList.remove('ok');
 }
@@ -70,14 +82,14 @@ async function pollPower(){
    const v=p.metering?.[key],fields=p.metering?.valid_fields;
    $(key).textContent=typeof v==='number'&&Number.isFinite(v)&&v>=0&&(fields===undefined||!!(fields&bit))?v.toFixed(digits)+' '+unit:'—';
   }
-  const valid=typeof p.power_watts==='number'&&Number.isFinite(p.power_watts);
-  $('watts').firstChild.textContent=valid?p.power_watts.toFixed(1):'—';
+  const watts=renderPower(p);
+  const valid=Number.isFinite(p.power_watts);
   meterStatusKey=!p.metering?.valid?'s30.no_sample':p.metering.calibrated?'s30.calibrated':'s30.uncalibrated';
   $('meterStatus').textContent=t(meterStatusKey);
   document.querySelector('#meterLive').classList.toggle('ok',!!p.metering?.valid);
   $('energy').textContent=(p.energy_kwh<1?(p.energy_kwh*1000).toFixed(1)+' Wh':p.energy_kwh.toFixed(3)+' kWh');
-  if(!valid)return;
-  powerHistory.push(p.power_watts);if(powerHistory.length>60)powerHistory.shift();
+  if(!valid||watts===null)return;
+  powerHistory.push(watts);if(powerHistory.length>60)powerHistory.shift();
   const values=powerHistory;
   const max=Math.max(...values,1),min=Math.min(...values),top=max*1.25;
   $('peak').textContent=max.toFixed(1)+' W';$('sparkRange').textContent=min.toFixed(1)+'–'+max.toFixed(1)+' W';

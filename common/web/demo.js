@@ -82,6 +82,32 @@ const create=demoModel=>{
     number:valid?number:null,format:valid?lane.decimals:null,color,confirmed:false};
   })}};
  }
+ // Apply limits only to reported output, so the next refresh restores daytime settings.
+ function snapshot(){
+  const data=structuredClone(state);
+  if(model!=='m1'&&model!=='a1')return data;
+  const local=new Date(Date.now()+fixtures['time.get'].timezone_minutes*60000);
+  const day=(local.getUTCDay()+6)%7,minute=local.getUTCHours()*60+local.getUTCMinutes();
+  let nightSpeed=100;
+  for(const period of fixtures['night.get'].windows){
+   const {days,start,end}=period;
+   const today=days&(1<<day),yesterday=days&(1<<((day+6)%7));
+   const active=start<end ? today&&minute>=start&&minute<end :
+    (today&&minute>=start)||(yesterday&&minute<end);
+   if(!active)continue;
+   if(period.light){
+    if(model==='m1')data.brightness_requested=Math.min(data.brightness_requested,Math.round(period.brightness*4/255));
+    else data.brightness=Math.min(data.brightness,period.brightness);
+   }
+   if(model==='a1'&&period.fan&&data.fan_on){
+    const speed=data.fan_mode==='auto'?Math.max(period.min_speed??0,period.fallback_speed??30):state.requested_speed;
+    nightSpeed=Math.min(nightSpeed,period.max_speed,speed);
+    data.percentage=data.applied_speed=nightSpeed;
+    data.fan_state=data.applied_speed?'running':'idle';
+   }
+  }
+  return data;
+ }
  function command(action,p={}){
   const schedule=fixtures['schedules.get'];
   for(const x of schedule.items)if(x.trigger==='countdown'&&x.enabled){x.remaining_seconds=Math.max(0,x.seconds-Math.floor((performance.now()-x.started)/1000));if(!x.remaining_seconds){x.enabled=false;x.state='executed';state.fan_on=false;state.applied_speed=state.percentage=0;state.fan_state='off';}}
@@ -94,7 +120,7 @@ const create=demoModel=>{
    return structuredClone(f);
   }
   if(screen&&action.startsWith('screen.'))return screen.command(action,p);
-  if(action==='status.get'){screen?.status();return structuredClone(state);}
+  if(action==='status.get'){screen?.status();return snapshot();}
   if(model==='m1'&&action==='display_source.get')return screenRead();
   if(model==='m1'&&action==='display_source.set'){
    if(p.revision!==display.revision)throw Error('busy');
@@ -123,7 +149,7 @@ const create=demoModel=>{
   }
   if(action==='capabilities.get')return {model,actions,...(model==='s30-v1b'?{outlet_count:1,ota_upload:false,ota_url_max:127,config_backup:false,config_recovery:false}:{}),...(model==='a1'?{button_keys:['power','wifi','combination'],schedule_countdown:true}:model==='daikin'?{indicator_rules_supported:true}:{})};
   if(action==='config.get')return structuredClone(state);
-  if(model==='s30-v1b'&&action==='power.get')return {power_watts:state.power_watts,energy_kwh:state.energy_kwh,metering:state.metering};
+  if(action==='power.get')return {...fixtures[action],power_watts:state.power_watts,energy_kwh:state.energy_kwh,metering:state.metering};
   if(action==='config.set'){
    if(Object.hasOwn(p.values||{},'name'))customName=true;
    const names=p.values?.names||p.values?.socket_names;
@@ -134,7 +160,13 @@ const create=demoModel=>{
    else Object.assign(state,p.values||{});
    if(p.values?.names)state.socket_names=p.values.names;
   }
-  if(action==='outlet.set'){if(p.index===undefined)state.socket_states.fill(!!p.on);else state.socket_states[p.index]=p.toggle?!state.socket_states[p.index]:!!p.on;}
+  if(action==='outlet.set'){
+   if(p.index===undefined)state.socket_states.fill(!!p.on);
+   else state.socket_states[p.index]=p.toggle?!state.socket_states[p.index]:!!p.on;
+   const count=state.socket_states.filter(Boolean).length;
+   state.power_watts=count*(model==='s30-v1b'?36:12);
+   if(state.metering)Object.assign(state.metering,{active_power:state.power_watts,current:count ? 0.167 : 0});
+  }
   if(action==='display.set')state.brightness_requested=Math.round(p.brightness/25);
   if(action==='fan.mode.set'||action==='fan.mode.toggle'){
    state.fan_mode=action==='fan.mode.toggle'?(state.fan_mode==='auto'?'manual':'auto'):p.mode;
@@ -153,7 +185,13 @@ const create=demoModel=>{
    state.percentage=state.applied_speed=state.fan_on?(state.fan_mode==='auto'?Math.max(fixtures['linkage.get'].min_speed,Math.min(state.auto_max_speed,fixtures['linkage.get'].fallback_speed)):state.requested_speed):0;
    state.fan_state=state.fan_on?(state.percentage?'running':'idle'):'off';
   }
-  if(action==='light.set'){Object.assign(state,p);if(p.toggle)state.light_on=!state.light_on;}
+  if(action==='light.set'){
+   if(p.brightness!==undefined)state.brightness=Math.round(p.brightness*255/100);
+   if(p.color)Object.assign(state,{red:p.color.r,green:p.color.g,blue:p.color.b});
+   if(p.always_on!==undefined)state.led_always_on=p.always_on;
+   state.led_enabled=p.toggle?!state.led_enabled:(p.enabled??p.on??state.led_enabled);
+   state.light_on=state.led_enabled;
+  }
   if(action==='child_lock.set')state.child_lock=p.toggle?!state.child_lock:!!p.on;
   if(action==='indicator.set'){if(model==='daikin')state.indicator_enabled=!!p.enabled;else state.led_enabled=p.toggle?!state.led_enabled:!!(p.enabled??p.on);}
   if(action==='schedules.put'){const item={...p,id:p.id||nextScheduleId++,state:'waiting',remaining_seconds:p.seconds||0,started:performance.now()},i=schedule.items.findIndex(x=>x.id===p.id);if(i>=0)schedule.items[i]=item;else schedule.items.push(item);}
@@ -167,7 +205,7 @@ const create=demoModel=>{
   if(action.startsWith('ota.')&&['ota.start','ota.install'].includes(action))state.ota_state='idle';
   return structuredClone(fixtures[action]||{});
  }
- return {state,command};
+ return {state,command,snapshot};
 };
 window.PhicommDemo={create,setLanguage};
 const model='__MODEL__';if(!['tc1','m1','a1','daikin','s30-v1b','daikin-g3'].includes(model))return;

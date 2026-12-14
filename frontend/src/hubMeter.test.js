@@ -30,3 +30,20 @@ test('hub validity never falls back to an older status value; existing cloud and
  assert.equal(hubPowerReading({power_watts:0},1000),0);
  assert.equal(hubPowerReading({power:'3.5'},1000),'3.5');
 });
+
+test('device cadence expires after two intervals even when old readings are re-reported',()=>{
+ for(const interval of [5000,15000]){
+  const watts=interval===5000?0:1.4;
+  const state=(age,receivedAt)=>({hubPower:hubPowerSample({
+   power_watts:null,power_sample:{watts,age_ms:age,report_interval_ms:interval}
+  },receivedAt)});
+  const expiry=1000+interval*2;
+  assert.equal(hubPowerReading(state(interval,1000+interval),expiry-1),watts);
+  assert.equal(hubPowerReading(state(interval,1000+interval),expiry),null);
+  assert.equal(hubPowerReading(state(interval*2,expiry),expiry),null);
+  assert.equal(hubPowerReading(state(0,expiry+1),expiry+1),watts);
+ }
+ assert.equal(hubPowerReading({hubPower:hubPowerSample({power_watts:9,power_sample:{
+  watts:null,age_ms:null,report_interval_ms:5000
+ }},1000)},1000),null);
+});

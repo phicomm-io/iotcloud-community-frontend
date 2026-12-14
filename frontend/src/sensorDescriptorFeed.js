@@ -1,3 +1,5 @@
+import {sampleLimit} from './sensorSampleAge.js';
+import {reportedPowerSample} from './hubMeter.js';
 import {decodeWire,detectWire} from './wireCodec.js';
 import {userKey} from './deviceProtocol.js';
 const record=value=>value&&typeof value==='object'&&!Array.isArray(value);
@@ -28,8 +30,8 @@ export function applyDescriptorFeed(feeds,topic,message,{username='',retained=fa
    fields[id]={name:field.name,type:field.type,unit:field.unit};
   }
   const same=old?.boot===data.boot&&old.metadata?.revision===data.descriptor_revision;
-  if(same&&(Object.keys(fields).length!==Object.keys(old.metadata.fields).length||Object.entries(fields).some(([id,field])=>!Object.hasOwn(old.metadata.fields,id)||['name','type','unit'].some(key=>field[key]!==old.metadata.fields[id][key])))){feeds[key]={...old,sensors:{},metadata:null};return true;}
-  feeds[key]={username,boot:data.boot,sequence:old?.boot===data.boot?old.sequence:0,receivedAt:same?old.receivedAt:now,sensors:same?old.sensors:{},retired:history,metadata:{revision:data.descriptor_revision,fields}};
+  if(same&&(Object.keys(fields).length!==Object.keys(old.metadata.fields).length||Object.entries(fields).some(([id,field])=>!Object.hasOwn(old.metadata.fields,id)||['name','type','unit'].some(key=>field[key]!==old.metadata.fields[id][key])))){feeds[key]={...old,sensors:{},metadata:null,powerSample:null};return true;}
+  feeds[key]={username,boot:data.boot,sequence:old?.boot===data.boot?old.sequence:0,receivedAt:same?old.receivedAt:now,sensors:same?old.sensors:{},retired:history,metadata:{revision:data.descriptor_revision,fields},...(same&&old.powerSample?{powerSample:old.powerSample}:{})};
   return true;
  }
  if(retained||!uint32(data.sequence)||fractional.has('sequence')||!record(data.sensors)||Object.keys(data.sensors).length>16)return true;
@@ -37,8 +39,13 @@ export function applyDescriptorFeed(feeds,topic,message,{username='',retained=fa
  const metadata=old?.boot===data.boot?old.metadata:null,sensors={};
  if(metadata?.revision===data.descriptor_revision)for(const [field_id,sample] of Object.entries(data.sensors)){
   const field=metadata.fields[field_id];
-  if(!fieldID(field_id)||!field||field.type!=='number'||!record(sample)||sample.valid!==true||!Number.isFinite(sample.value)||!Number.isFinite(Math.fround(sample.value))||!Number.isInteger(sample.age_ms)||sample.age_ms<0||sample.age_ms>=20000||fractional.has('sensors.'+field_id+'.age_ms'))continue;
-  sensors[field_id]={...field,value:sample.value,age_ms:sample.age_ms};
+  if(!fieldID(field_id)||!field||field.type!=='number'||!record(sample)||sample.valid!==true||!Number.isFinite(sample.value)||!Number.isFinite(Math.fround(sample.value))||!Number.isInteger(sample.age_ms)||sample.age_ms<0||sample.age_ms>=sampleLimit(field_id,sample)||(sample.max_age_ms!==undefined&&field.unit!=='µg/m³')||fractional.has('sensors.'+field_id+'.age_ms')||fractional.has('sensors.'+field_id+'.max_age_ms'))continue;
+  sensors[field_id]={...field,value:sample.value,age_ms:sample.age_ms,...(sample.max_age_ms!==undefined?{max_age_ms:sample.max_age_ms}:{})};
  }
- feeds[key]={username,boot:data.boot,sequence:data.sequence,receivedAt:now,sensors,retired:history,...(metadata?{metadata}:{})};return true;
+ const powerField=metadata?.revision===data.descriptor_revision?metadata.fields.power:null;
+ const powerSample=powerField?.type==='number'&&powerField.unit==='W'&&Object.hasOwn(data,'power_sample')&&
+  !fractional.has('power_sample.age_ms')&&!fractional.has('power_sample.report_interval_ms')
+  ?reportedPowerSample(data.power_sample,now):null;
+ feeds[key]={username,boot:data.boot,sequence:data.sequence,receivedAt:now,sensors,retired:history,
+  ...(metadata?{metadata}:{}),...(powerSample?{powerSample}:{})};return true;
 }
