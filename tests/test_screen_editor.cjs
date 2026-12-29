@@ -220,7 +220,8 @@ test('the disabled sixth page accepts CO2, numeric TVOC and PM2.5 and rejects un
   const it={id:106,page:6,type:3,binding:2,x:0,y:0,w:4,h:6,source:0,title:'Air quality',unit:'',chart:1,hours:1,series_count:3,binding2:4,binding3:3,additive:0,text:''};scene.items.push(it);
   const bytes=w.ScreenLayout.encode(scene),decoded=w.ScreenLayout.decode(bytes);assert.equal(decoded.pages[6].enabled,false);assert.equal(decoded.items.at(-1).binding2,4);
   if(codec){const temp=fs.mkdtempSync(path.join(os.tmpdir(),'screen-multi-'));try{const file=path.join(temp,'scene.bin');fs.writeFileSync(file,bytes);cp.execFileSync(codec,[file]);}finally{fs.rmSync(temp,{recursive:true});}}
-  it.binding2=5;assert.throws(()=>w.ScreenLayout.encode(scene));it.binding2=4;it.chart=2;assert.throws(()=>w.ScreenLayout.encode(scene));
+  it.binding2=5;assert.equal(w.ScreenLayout.decode(w.ScreenLayout.encode(scene)).items.at(-1).binding2,5);
+  it.binding2=6;assert.throws(()=>w.ScreenLayout.encode(scene));it.binding2=4;it.chart=2;assert.throws(()=>w.ScreenLayout.encode(scene));
  }finally{dom.window.close();}
 });
 
