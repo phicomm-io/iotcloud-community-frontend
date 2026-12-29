@@ -30,6 +30,9 @@ const server=http.createServer((req,res)=>{let file=path.resolve(root,'.'+new UR
   }
   if(model==='platform'){
    await page.waitForSelector('.device-select');assert.equal(await page.locator('.device-select').count(),6);for(const b of await page.locator('.device-select').all())await b.click();
+   assert.equal(await page.locator('.device-list .presence-pill.online').count(),6);
+   assert.deepEqual(await page.locator('.device-list .m1-body .stat').allTextContents(),Array(3).fill('18μg/m³'));
+   assert.equal(await page.locator('.device-heading .badge.ok').count(),1);
    const s30=page.locator('.device-select').filter({has:page.locator('.meter-readings')});
    await page.waitForFunction(()=>document.querySelector('.device-select .meter-readings')?.textContent.includes('230.1 V'));
    assert.match(await s30.innerText(),/0\.167 A/);
@@ -44,6 +47,8 @@ const server=http.createServer((req,res)=>{let file=path.resolve(root,'.'+new UR
    await frame.locator('#filterReset').click();await frame.getByRole('dialog').getByRole('button',{name:/Reset after replacing|更换滤芯后重置/}).click();
    await frame.locator('body').evaluate(()=>new Promise((resolve,reject)=>{let n=0;const check=()=>{if(UI.state.filter.used_seconds===0)resolve();else if(++n>100)reject(Error('platform filter reset failed'));else setTimeout(check,50);};check();}));
    await page.locator('.device-select').nth(5).click();
+   await frame.locator('#indicatorLights').waitFor({state:'attached'});
+   assert.equal(await frame.locator('#indicatorLights').isVisible(),false);
    await frame.locator('[data-tab="settings"]').click();
    await frame.locator('#side a[href="#settings/screen"]').click();
    await frame.locator('#screenEditor').evaluate(el=>el.querySelectorAll('details').forEach(d=>d.open=true));

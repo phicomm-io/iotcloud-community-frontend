@@ -193,14 +193,33 @@ const save=button('screen.save_device',async()=>{
 },{id:'screenSave',class:'btn primary'});
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let palette=['#b7dca5','#8ebfcd','#dcb981'];const readings=['23.6','48','628','12','优','--','36'];
-const unitNames=['°C','%','ppm','µg/m³','ppb','','W'];
-const stockLabels={'时钟':'Clock','空气数据':'Air quality','变化趋势':'Trends','户外天气':'Outdoor weather','提醒事项':'Reminders','外部数据':'External data','外部统计':'External statistics','组合概览':'Overview','温度':'Temperature','湿度':'Humidity','甲醛':'HCHO','优':'Good','良':'Fair','差':'Poor'};
+const unitNames=['°C','%','ppm','µg/m³','ppb','mg/m³','W'];
+const stockLabels={'时钟':'Clock','空气数据':'Air quality','变化趋势':'Trends','户外天气':'Outdoor weather','提醒事项':'Reminders','外部数据':'External data','外部统计':'External statistics','组合概览':'Overview','温度':'Temperature','湿度':'Humidity','甲醛':'HCHO','预热中':'Warming','故障':'Fault','优':'Good','良':'Fair','差':'Poor'};
 const screenText=s=>appearance.language==='en'?(stockLabels[s]||s):s;
 const bindingName=b=>b===6?t('screen.external'):t('m.'+['temperature','humidity','co2','pm25','tvoc','formaldehyde'][b]);
+let hchoState;
+function updateHchoPreview(s){
+ const sample=s.sensors?.formaldehyde,status=s.screen?.status,state=status?.hcho_status;
+ // Screen snapshots use hundredths of mg/m³. The sensor feed is already in mg/m³.
+ const readable=state===0x51||state===0x57;
+ const value=sample?sample.value:status?.hcho/100;
+ const valid=sample?sample.valid===true&&(state==null||readable):readable;
+ const text=s.formaldehyde_present!==false&&valid&&Number.isFinite(value)&&value>=0.01&&value<=0.5?value.toFixed(2):'--';
+ if(state===hchoState&&text===readings[5])return;
+ hchoState=state;readings[5]=text;
+ for(const it of scene?.items||[]){
+  if(it.page!==page||![it.binding,it.binding2,it.binding3].includes(5))continue;
+  const tile=grid.querySelector(`[data-component="${it.id}"]`);
+  tile?.querySelector('.screen-number-content,.screen-widget-chart')?.replaceWith(...preview(it));
+ }
+}
 function previewChart(it){
  const pc=A.resolve(appearance),wc=A.widgetColors(appearance,it);palette=[pc.chartA,pc.chartB,pc.chartC];
  const mode=it.chart??0,count=[0,3].includes(mode)?1:Math.max(2,it.series_count||2),w=it.w*screenGeometry.column-screenGeometry.gap,hh=it.h*screenGeometry.row-screenGeometry.gap,compact=it.h<4,x0=compact?119:94,y0=compact?20:it.hide_title?20:72,x1=w-12,y1=compact?hh-48:hh-140;
+ const bindings=[it.binding,it.binding2??0,it.binding3??0],hcho=k=>it.binding!==6&&bindings[k]===5;
  const vals=Array.from({length:count},(_,k)=>Array.from({length:it.binding!==6?(it.points||32):12},(_,i)=>Math.round(30+k*18+15*Math.sin(i*.7+k)))),max=[4,5].includes(mode)?220:100;
+ const tick=(k,n)=>hcho(k)?(n/max*0.5).toFixed(2):n;
+ const latest=k=>hcho(k)?readings[5]:vals[k].at(-1);
  const xx=i=>x0+(x1-x0)*i/(vals[0].length-1),yy=v=>y1-(y1-y0)*v/max,base=Array(vals[0].length).fill(0);let shapes='';
  if(mode===6){let a=-90;const total=vals.reduce((s,v)=>s+v.at(-1),0);for(let k=0;k<count;k++){const b=a+vals[k].at(-1)/total*359.999,point=angle=>[(compact?(x0+x1)/2:w/2)+(compact?68:95)*Math.cos(angle*Math.PI/180),(compact?y0+80:y0+105)+(compact?68:95)*Math.sin(angle*Math.PI/180)],p=point(a),q=point(b);shapes+=`<path d="M${p} A${compact?68:95} ${compact?68:95} 0 ${b-a>180?1:0} 1 ${q}" fill="none" stroke="${palette[k]}" stroke-width="${compact?24:38}"/>`;a=b;}}
  else for(let k=0;k<count;k++){
@@ -210,12 +229,12 @@ function previewChart(it){
   else shapes+=`<polyline points="${v.map((n,i)=>`${xx(i)},${yy(n)}`).join(' ')}" fill="none" stroke="${palette[k]}" stroke-width="4" ${mode===2&&k?'stroke-dasharray="8 6"':''}/>`;
   if([4,5].includes(mode))v.forEach((n,i)=>base[i]+=n);
  }
- const labels=vals.map((v,k)=>[4,5,6].includes(mode)?[t('screen.lighting'),t('screen.cooling'),t('screen.appliances')][k]:bindingName([it.binding,it.binding2??0,it.binding3??0][k]));
- const unit=k=>[4,5,6].includes(mode)?'W':unitNames[[it.binding,it.binding2??0,it.binding3??0][k]];
+ const labels=vals.map((v,k)=>[4,5,6].includes(mode)?[t('screen.lighting'),t('screen.cooling'),t('screen.appliances')][k]:hcho(k)?screenText('甲醛'):bindingName(bindings[k]));
+ const unit=k=>[4,5,6].includes(mode)?'W':unitNames[bindings[k]];
  const axes=new Set(Array.from({length:count},(_,k)=>unit(k))).size;
  const legendColor=k=>appearance.items[it.id]?.body||palette[k],valueColor=k=>appearance.items[it.id]?.value||palette[k];
- const legend=compact?(count===1?`<text x="12" y="116" font-size="48" fill="${valueColor(0)}">${vals[0].at(-1)}</text><text x="12" y="162" font-size="24" fill="${wc.unit}">${esc(unit(0))}</text>`:vals.map((v,k)=>`<text x="12" y="${70+k*(hh-62)/count}" font-size="20" fill="${legendColor(k)}">${esc(labels[k])}</text><text x="12" y="${96+k*(hh-62)/count}" font-size="20" fill="${wc.value}">${v.at(-1)} ${esc(unit(k))}</text>`).join('')):vals.map((v,k)=>`<text x="12" y="${hh-86+k*32}" font-size="${axes>2?24:28}" fill="${legendColor(k)}">${esc(labels[k])} ${v.at(-1)} ${esc(unit(k))}${axes>2?' [0–'+max+']':''}</text>`).join('');
- return `<svg data-unit-axes="${axes}" viewBox="0 0 ${w} ${hh}" aria-hidden="true" data-chart-layout="${compact?'strip':'full'}"><text x="12" y="38" fill="${wc.title}" font-size="${compact?28:32}">${esc(it.hide_title?'':compact?screenText(it.title).slice(0,12):screenText(it.title))}</text>${mode!==6?`<path d="M${x0} ${y0}V${y1}H${x1}" stroke="${pc.line}" fill="none"/>${compact?'':`<text x="12" y="${y0+20}" font-size="28" fill="${wc.unit}">${max}</text><text x="12" y="${y1}" font-size="28" fill="${wc.unit}">0</text>`}`:''}${shapes}${legend}<text x="${x1}" y="${compact?hh-12:hh-112}" text-anchor="end" font-size="24" fill="${wc.unit}">${it.hours||24}h</text></svg>`;
+ const legend=compact?(count===1?`<text x="12" y="116" font-size="${hcho(0)?40:48}" fill="${valueColor(0)}">${latest(0)}</text><text x="12" y="162" font-size="24" fill="${wc.unit}">${esc(unit(0))}</text>`:vals.map((v,k)=>`<text x="12" y="${70+k*(hh-62)/count}" font-size="20" fill="${legendColor(k)}">${esc(labels[k])}</text><text x="12" y="${96+k*(hh-62)/count}" font-size="${hcho(k)?17:20}" fill="${wc.value}">${latest(k)} ${esc(unit(k))}</text>`).join('')):vals.map((v,k)=>`<text x="12" y="${hh-86+k*32}" font-size="${axes>2?24:28}" fill="${legendColor(k)}">${esc(labels[k])} ${latest(k)} ${esc(unit(k))}${axes>2?` [${tick(k,0)}–${tick(k,max)}]`:''}</text>`).join('');
+ return `<svg data-unit-axes="${axes}" viewBox="0 0 ${w} ${hh}" aria-hidden="true" data-chart-layout="${compact?'strip':'full'}"><text x="12" y="38" fill="${wc.title}" font-size="${compact?28:32}">${esc(it.hide_title?'':compact?screenText(it.title).slice(0,12):screenText(it.title))}</text>${mode!==6?`<path d="M${x0} ${y0}V${y1}H${x1}" stroke="${pc.line}" fill="none"/>${compact?'':`<text x="12" y="${y0+20}" font-size="28" fill="${wc.unit}">${tick(0,max)}</text><text x="12" y="${y1}" font-size="28" fill="${wc.unit}">${tick(0,0)}</text>`}`:''}${shapes}${legend}<text x="${x1}" y="${compact?hh-12:hh-112}" text-anchor="end" font-size="24" fill="${wc.unit}">${it.hours||24}h</text></svg>`;
 }
 const fontContext=document.createElement('canvas').getContext('2d');
 function textWidth(text,size){if(!fontContext)return text.length*size*.65;fontContext.font=`${size}px "DejaVu Sans",sans-serif`;return fontContext.measureText(text).width;}
@@ -262,13 +281,27 @@ function weatherPreview(it){
  return body;
 }
 function preview(it){
- const tvocNumber=it.binding===4&&it.value_mode===1,grade=it.value_mode===2||(it.binding===4&&!tvocNumber),full=it.w===4&&it.h===6,label=h('span',{class:'screen-widget-label'},it.hide_title||(full&&it.title===scene.pages[page].title)?'':screenText(it.title)),value=h('strong',{class:'screen-widget-value'+([2,3,4].includes(it.binding)?' accent':'')},tvocNumber?'375':grade?screenText('优'):readings[it.binding]||'--'),unit=h('span',{class:'screen-widget-unit'},grade?'':tvocNumber?'ppb':it.unit||unitNames[it.binding]||'');
  if(isChart(it)){const svg=h('div',{class:'screen-widget-chart'});svg.innerHTML=previewChart(it);return [svg];}
  if(it.type===0)return it.h===1?[compactPreview(it,true)]:[h('strong',{class:'screen-widget-clock'+(it.w<4?' half':'')},'18:42'),h('span',{class:'screen-widget-date'},appearance.language==='en'?'Nov 6 · Fri':'11月6日  周五')];
- if(it.type===1)return [numberPreview(it,it.hide_title?'':screenText(it.title),unit.textContent,value.textContent)];
+ if(it.type===1){
+  const title=it.hide_title?'':screenText(it.title);
+  if(it.binding===5){
+   const value=hchoState===0x56?screenText('预热中'):hchoState===0x52?screenText('故障'):readings[5];
+   const card=numberPreview(it,title,readings[5]==='--'?'':unitNames[5],value);
+   if(hchoState===0x52)card.style.setProperty('--component-value','var(--appearance-danger)');
+   else if(readings[5]==='--')card.style.setProperty('--component-value','var(--screen-muted)');
+   else if(hchoState===0x57)card.style.setProperty('--component-value','#848284');
+   return [card];
+  }
+  const tvocNumber=it.binding===4&&it.value_mode===1,grade=it.value_mode===2||(it.binding===4&&!tvocNumber);
+  const value=tvocNumber?'375':grade?screenText('优'):readings[it.binding]||'--';
+  const unit=grade?'':tvocNumber?'ppb':it.unit||unitNames[it.binding]||'';
+  return [numberPreview(it,title,unit,value)];
+ }
+ const full=it.w===4&&it.h===6,label=h('span',{class:'screen-widget-label'},it.hide_title||(full&&it.title===scene.pages[page].title)?'':screenText(it.title));
  if(it.type===2)return [...(it.hide_title?[]:[label]),h('span',{class:'screen-widget-body'},it.text||'--')];
  if(it.type===6)return [weatherPreview(it)];
- if(it.type===8){const content=h('div',{class:'screen-camera-preview',style:'position:absolute;inset:'+((it.hide_title?12:60)/(it.h*screenGeometry.row-screenGeometry.gap)*100)+'% '+(12/(it.w*screenGeometry.column-screenGeometry.gap)*100)+'% '+(12/(it.h*screenGeometry.row-screenGeometry.gap)*100)+'%'}),image=h('img',{alt:t('screen.type.image'),style:'width:100%;height:100%;object-fit:'+(it.image_fit?'cover':'contain')});image.src='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240"><path fill="#365f69" d="M0 0h320v240H0z"/><path fill="#89ad84" d="M0 0h160v120H0zM160 120h160v120H160z"/></svg>');content.append(image);return [...(it.hide_title?[]:[label]),content];}
+ if(it.type===8){const edge=it.x===0&&it.w===4,pad=edge&&it.h===6?0:12,hpad=edge?0:12;const content=h('div',{class:'screen-camera-preview',style:'position:absolute;inset:'+((pad+(it.hide_title?0:48))/(it.h*screenGeometry.row-screenGeometry.gap)*100)+'% '+(hpad/(edge?480:it.w*screenGeometry.column-screenGeometry.gap)*100)+'% '+(pad/(it.h*screenGeometry.row-screenGeometry.gap)*100)+'%'}),image=h('img',{alt:t('screen.type.image'),style:'width:100%;height:100%;object-fit:'+(it.image_fit?'cover':'contain')+';object-position:'+(it.image_fit?'center':'center top')});image.src='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240"><path fill="#365f69" d="M0 0h320v240H0z"/><path fill="#89ad84" d="M0 0h160v120H0zM160 120h160v120H160z"/></svg>');content.append(image);return [...(it.hide_title?[]:[label]),content];}
  return [...(it.hide_title?[]:[label]),h('span',{class:'screen-widget-body'},appearance.language==='en'?'Water the plants':'给植物浇水')];
 }
 function setGeometry(it,values){const id=it.id;return change(()=>{Object.assign(it,values);selected=scene.items.find(x=>x.id===id);});}
@@ -377,7 +410,7 @@ const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function componentStyle(it){
  const colors=A.widgetColors(appearance,it),p=A.resolve(appearance),image=appearance.wallpaper!=='none'&&(appearance.wallpaper!=='custom'||customPreview?.crc===appearance.custom_crc),hex=colors.background;
  const alpha=A.surface(appearance,it,image)/100,rgb=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)).join(',');
- return componentBox(it)+';'+Object.entries(colors).map(([k,v])=>`--component-${k}:${v}`).join(';')+`;background:rgba(${rgb},${alpha});border:1px solid ${image&&it.type!==8?p.line+'66':'transparent'}`;
+ return (it.type===8&&it.x===0&&it.w===4?screenBox(0,screenGeometry.top+it.y*screenGeometry.row,480,it.h*screenGeometry.row-screenGeometry.gap):componentBox(it))+';'+Object.entries(colors).map(([k,v])=>`--component-${k}:${v}`).join(';')+`;background:rgba(${rgb},${alpha});border:${it.type===8?0:1}px solid ${image&&it.type!==8?p.line+'66':'transparent'}`;
 }
 function applyAppearancePreview(){
  const p=A.resolve(appearance);for(const [k,v]of Object.entries(p))grid.style.setProperty('--appearance-'+k,v);
@@ -461,7 +494,7 @@ const appearanceSection=section('screen.appearance',fieldRow('screen.page_rail',
 appearanceSection.id='screenAppearance';appearanceSection.hidden=true;I18N.onChange(()=>{if(scene){draw();renderAppearance();}});
 
 // Sleep policy is a separate persistent device configuration, never part of undo.
-let policy=null,policyDirty=false,policySupported=false,policyPending=0;
+let policy=null,policyDirty=false,policySupported=false,policyPending=0,pagePolicySupported=false;
 const screenLanguage=select([['zh-CN','screen.language_zh'],['en','screen.language_en']],'zh-CN');screenLanguage.id='screenLanguage';
 screenLanguage.disabled=true;screenLanguage.onchange=()=>change(()=>{appearance.language=screenLanguage.value;});
 const languageSave=button('common.save',saveAppearance,{id:'screenLanguageSave',disabled:true});
@@ -469,16 +502,39 @@ const languageSection=section('screen.language',fieldRow('screen.language',scree
 languageSection.open=true;
 const policyState=h('p',{class:'help',id:'screenPolicyState',role:'status'}),planList=h('div',{class:'stack',id:'screenPlans'});
 const policyFields={ceiling:input(100,'number',{min:1,max:100,step:1}),external_minutes:input(2,'number',{min:0,max:1440,step:1}),battery_minutes:input(1,'number',{min:0,max:1440,step:1}),idle_brightness:input(0,'number',{min:0,max:100,step:1}),idle_page:h('select')};
+const homePage=h('select',{id:'screenPolicyHome'}),idlePolicyPage=h('select',{id:'screenPolicyPage'}),idleInherit=input('','checkbox',{id:'screenPolicyInherit',checked:true});
+const pageIdleFields={external_minutes:input(2,'number',{id:'screenPageExternalMinutes',min:0,max:1440,step:1}),battery_minutes:input(1,'number',{id:'screenPageBatteryMinutes',min:0,max:1440,step:1}),idle_brightness:input(0,'number',{id:'screenPageIdleBrightness',min:0,max:100,step:1})};
+const pagePolicyHelp=h('p',{class:'help',id:'screenPagePolicyHelp'});
+const pagePolicySection=section('screen.page_idle',fieldRow('screen.home_page',homePage),fieldRow('screen.page',idlePolicyPage),fieldRow('screen.page_idle_inherit',idleInherit),...Object.entries(pageIdleFields).map(([k,el])=>fieldRow('screen.'+k,el)),pagePolicyHelp);pagePolicySection.id='screenPagePolicy';
+function renderPagePolicy(){
+ if(!policy)return;
+ const id=Number(idlePolicyPage.value),override=(policy.page_overrides||[]).find(r=>r.page_id===id);idleInherit.checked=!override;
+ homePage.disabled=idlePolicyPage.disabled=idleInherit.disabled=!pagePolicySupported;
+ for(const [key,el]of Object.entries(pageIdleFields)){el.value=(override||policy)[key];el.disabled=!pagePolicySupported||!override;}
+ pagePolicyHelp.textContent=t(pagePolicySupported?'screen.page_idle_hint':'screen.page_policy_upgrade');
+}
+function policyStableOptions(){
+ if(!policy)return;
+ homePage.replaceChildren(h('option',{value:0,selected:!policy.home_page_id,i18n:'screen.home_default'}),...(scene?.pages||[]).flatMap(p=>p.enabled?[h('option',{value:p.id,selected:p.id===policy.home_page_id},p.title)]:[]));
+ const selected=Number(idlePolicyPage.value);idlePolicyPage.replaceChildren(...(scene?.pages||[]).map(p=>h('option',{value:p.id,selected:p.id===selected},p.title)));renderPagePolicy();
+}
+homePage.onchange=()=>{if(policy){policy.home_page_id=Number(homePage.value);policyChanged();}};
+idlePolicyPage.onchange=renderPagePolicy;
+idleInherit.onchange=()=>{if(!policy||!pagePolicySupported)return;const id=Number(idlePolicyPage.value);policy.page_overrides=policy.page_overrides.filter(r=>r.page_id!==id);if(!idleInherit.checked)policy.page_overrides.push({page_id:id,...Object.fromEntries(Object.keys(pageIdleFields).map(k=>[k,policy[k]]))});policyChanged();renderPagePolicy();};
+for(const [key,el]of Object.entries(pageIdleFields))el.onchange=()=>{const r=policy?.page_overrides.find(r=>r.page_id===Number(idlePolicyPage.value));if(r){r[key]=Number(el.value);policyChanged();}};
 function pageOptions(control,value){control.replaceChildren(h('option',{value:255,selected:Number(value)===255,i18n:'screen.keep_page'}),...(scene?.pages||[]).flatMap((p,i)=>p.enabled?[h('option',{value:i,selected:Number(value)===i},`${i+1} · ${p.title}`)]:[]));}
-function renderPolicyPageOptions(){if(!policy)return;pageOptions(policyFields.idle_page,policy.idle_page);planList.querySelectorAll('[data-plan-page]').forEach(el=>pageOptions(el,policy.plans[Number(el.dataset.planPage)]?.page??255));}
+function renderPolicyPageOptions(){if(!policy)return;pageOptions(policyFields.idle_page,policy.idle_page);planList.querySelectorAll('[data-plan-page]').forEach(el=>pageOptions(el,policy.plans[Number(el.dataset.planPage)]?.page??255));policyStableOptions();}
 function policyChanged(){policyDirty=true;policyState.textContent=t('screen.policy_unsaved');}
 function invalidatePolicyPage(index,removed){
  if(!policy)return;let changed=false;
  const remap=p=>{if(p===index){changed=true;return 255;}if(removed&&p!==255&&p>index){changed=true;return p-1;}return p;};
- policy.idle_page=remap(policy.idle_page);policy.plans.forEach(p=>p.page=remap(p.page));if(changed){policyChanged();renderPolicy();}
+ policy.idle_page=remap(policy.idle_page);policy.plans.forEach(p=>p.page=remap(p.page));
+ if(pagePolicySupported){if(policy.home_page_id&&!scene.pages.some(p=>p.id===policy.home_page_id&&p.enabled)){policy.home_page_id=0;changed=true;}const keep=policy.page_overrides.filter(r=>scene.pages.some(p=>p.id===r.page_id));if(keep.length!==policy.page_overrides.length){policy.page_overrides=keep;changed=true;}}
+ if(changed){policyChanged();renderPolicy();}
 }
 function renderPolicy(){
  if(!policy)return;for(const [key,el]of Object.entries(policyFields)){if(key==='idle_page')pageOptions(el,policy[key]);else el.value=policy[key];el.disabled=!policySupported;}
+ policyStableOptions();
  planList.replaceChildren(...policy.plans.map((p,i)=>{
   const enabled=input('','checkbox',{checked:p.enabled}),name=input(p.name),days=UI.daysPicker('screenPlanDays'+i,p.days),start=input(UI.hhmm(p.start),'time'),end=input(UI.hhmm(p.end),'time'),level=input(p.brightness,'number',{min:0,max:100,step:1}),dest=h('select',{'data-plan-page':i});pageOptions(dest,p.page);
   const update=()=>{Object.assign(p,{enabled:enabled.checked,name:name.value,days:days.mask(),start:UI.toMinutes(start.value),end:UI.toMinutes(end.value),brightness:Number(level.value),page:Number(dest.value)});policyChanged();};
@@ -486,11 +542,12 @@ function renderPolicy(){
   row.onchange=update;return row;
  }));policySave.disabled=!policySupported;policyAdd.disabled=!policySupported||policy.plans.length>=8;
 }
-for(const [key,el]of Object.entries(policyFields)){el.id='screenPolicy_'+key;el.onchange=()=>{if(!policy)return;policy[key]=Number(el.value);policyChanged();};}
-async function loadPolicy(){const p=await command('screen.display.get');policySupported=!!p.supported;policy={ceiling:p.ceiling,external_minutes:p.external_minutes,battery_minutes:p.battery_minutes,idle_brightness:p.idle_brightness,idle_page:p.idle_page,plans:copy(p.plans||[])};policyDirty=false;policyPending=0;renderPolicy();policyState.textContent=t(policySupported?'screen.policy_loaded':'screen.policy_unsupported');}
+for(const [key,el]of Object.entries(policyFields)){el.id='screenPolicy_'+key;el.onchange=()=>{if(!policy)return;policy[key]=Number(el.value);policyChanged();renderPagePolicy();};}
+async function loadPolicy(){const p=await command('screen.display.get');policySupported=!!p.supported;pagePolicySupported=p.page_policy_supported===true;policy={ceiling:p.ceiling,external_minutes:p.external_minutes,battery_minutes:p.battery_minutes,idle_brightness:p.idle_brightness,idle_page:p.idle_page,plans:copy(p.plans||[]),...(pagePolicySupported?{home_page_id:p.home_page_id||0,page_overrides:copy(p.page_overrides||[])}:{})};policyDirty=false;policyPending=0;renderPolicy();policyState.textContent=t(policySupported?'screen.policy_loaded':'screen.policy_unsupported');}
 function validatePolicy(){
  const p=policy,validPage=n=>n===255||(scene?.pages[n]?.enabled===true);
  if(!p||![p.ceiling,p.external_minutes,p.battery_minutes,p.idle_brightness,p.idle_page].every(num)||p.ceiling<1||p.ceiling>100||p.external_minutes<0||p.external_minutes>1440||p.battery_minutes<0||p.battery_minutes>1440||p.idle_brightness<0||p.idle_brightness>100||!validPage(p.idle_page)||p.plans.length>8)throw Error(t('screen.invalid'));
+ if(pagePolicySupported){if(!num(p.home_page_id)||p.home_page_id<0||(p.home_page_id&&!scene.pages.some(x=>x.id===p.home_page_id&&x.enabled))||p.page_overrides.length>8)throw Error(t('screen.invalid'));const ids=new Set();for(const r of p.page_overrides){if(![r.page_id,r.external_minutes,r.battery_minutes,r.idle_brightness].every(num)||!scene.pages.some(x=>x.id===r.page_id)||ids.has(r.page_id)||r.external_minutes<0||r.external_minutes>1440||r.battery_minutes<0||r.battery_minutes>1440||r.idle_brightness<0||r.idle_brightness>100)throw Error(t('screen.invalid'));ids.add(r.page_id);}}
  for(const r of p.plans){if(![r.days,r.start,r.end,r.brightness,r.page].every(num)||r.days<0||r.days>127||(r.enabled&&!r.days)||r.start<0||r.start>=1440||r.end<0||r.end>=1440||r.start===r.end||r.brightness<0||r.brightness>100||!validPage(r.page)||encoder.encode(r.name).length>31||/[\x00-\x1f\x7f]/.test(r.name))throw Error(t('screen.invalid'));}
 }
 const policySave=button('screen.save_policy',async()=>{
@@ -498,7 +555,7 @@ const policySave=button('screen.save_policy',async()=>{
  const result=await command('screen.display.set',copy(policy));policyDirty=false;policyPending=result.revision;policyState.textContent=t('screen.policy_pending',{revision:result.revision});
 },{id:'screenPolicySave',class:'btn primary',disabled:true});
 const policyAdd=button('screen.add_plan',()=>{if(!policy||policy.plans.length>=8)return;policy.plans.push({name:t('screen.night'),enabled:true,days:127,start:23*60,end:7*60,brightness:8,page:255});policyChanged();renderPolicy();},{id:'screenAddPlan',disabled:true});
-const displayPolicy=section('screen.display_policy',button('screen.load',loadPolicy,{id:'screenPolicyLoad'}),...Object.entries(policyFields).map(([k,el])=>fieldRow('screen.'+k,el)),planList,h('div',{class:'row'},policyAdd,policySave),policyState);
+const displayPolicy=section('screen.display_policy',button('screen.load',loadPolicy,{id:'screenPolicyLoad'}),...Object.entries(policyFields).map(([k,el])=>fieldRow('screen.'+k,el)),pagePolicySection,planList,h('div',{class:'row'},policyAdd,policySave),policyState);
 displayPolicy.id='screenDisplayPolicy';
 const rules=h('div',{class:'list',id:'screenRules'}),notices=h('div',{class:'list',id:'screenNotices'});
 const kind=select([[0,'screen.once'],[1,'screen.daily'],[2,'screen.weekly']],0),when=input('','datetime-local'),at=input('09:00','time'),week=UI.daysPicker('screenWeek',31),remTitle=input(''),remText=h('textarea',{maxLength:127}),wake=select([[255,'screen.inherit'],[0,'screen.dnd'],[1,'screen.always'],[2,'screen.unread']],255),defaultWake=select([[0,'screen.dnd'],[1,'screen.always'],[2,'screen.unread']],0),ruleEnabled=input('','checkbox',{checked:true}),timezone=input(480,'number',{min:-720,max:840,step:15});
@@ -788,11 +845,19 @@ const pushSection=section('screen.external_push',h('p',{class:'help',i18n:'scree
 const cameraUrl=input('','url',{id:'screenCameraUrl',placeholder:'http://camera/mjpeg?width={width}&height={height}'}),cameraUser=input('','text',{id:'screenCameraUser',autocomplete:'off'}),cameraPassword=input('','password',{id:'screenCameraPassword',autocomplete:'new-password'}),cameraWidth=input(320,'number',{id:'screenCameraWidth',min:1,max:480}),cameraHeight=input(240,'number',{id:'screenCameraHeight',min:1,max:854}),cameraFps=input(1,'number',{id:'screenCameraFps',min:1,max:10}),cameraTls=input('','checkbox',{id:'screenCameraTls',checked:true}),cameraState=h('p',{class:'help',id:'screenCameraState',role:'status'});
 async function cameraRefresh(load=false){const d=await command('screen.stream.get');if(load){cameraUrl.value=d.url||'';cameraUser.value=d.username||'';cameraPassword.value='';cameraWidth.value=d.width;cameraHeight.value=d.height;cameraFps.value=d.fps;cameraTls.checked=d.verify_tls;}
  cameraState.textContent=t('screen.camera_status',{state:t('screen.camera_'+d.state),frames:d.frames||0,width:d.actual_width||0,height:d.actual_height||0,fps:((d.actual_millifps||0)/1000).toFixed(1),error:d.error||0});}
+async function editCameraLayout(){
+ if(!scene)await loadLayout();
+ const cameras=scene.items.filter(it=>it.type===8);
+ const item=cameras.find(it=>it.page===remotePageData?.current)||cameras.find(it=>it.page===page)||cameras[0];
+ if(!item)throw Error(t('screen.camera_add_page'));
+ page=item.page;selected=item;editing=true;draw();showScreenTab('layout');
+ grid.querySelector(`[data-component="${item.id}"]`)?.focus();
+}
 function addCameraPage(){
  if(!scene||scene.pages.length>=8||!(lastStatus?.capabilities&8388608))throw Error(t('screen.media_upgrade'));
  change(()=>{page=scene.pages.length;scene.pages.push({id:Math.max(...scene.pages.map(p=>p.id))+1,enabled:true,title:t('screen.type.image')});const item={id:Math.max(0,...scene.items.map(i=>i.id))+1,page,type:8,binding:6,x:0,y:0,w:4,h:6,source:0,title:t('screen.type.image'),unit:'',hide_title:1,image_source:0,image_fit:0};scene.items.push(item);selected=item;editing=true;});showScreenTab('layout');
 }
-const cameraSection=section('screen.camera',h('p',{class:'help',i18n:'screen.camera_help'}),fieldRow('screen.camera_url',cameraUrl),fieldRow('screen.camera_user',cameraUser),fieldRow('screen.camera_password',cameraPassword),h('div',{class:'row'},fieldRow('screen.media_width',cameraWidth),fieldRow('screen.media_height',cameraHeight),fieldRow('screen.camera_fps',cameraFps)),fieldRow('screen.camera_tls',cameraTls),h('div',{class:'row'},button('screen.load',()=>cameraRefresh(true),{id:'screenCameraLoad'}),button('common.save',async()=>{const params={url:cameraUrl.value,username:cameraUser.value,width:Number(cameraWidth.value),height:Number(cameraHeight.value),fps:Number(cameraFps.value),verify_tls:cameraTls.checked,enabled:true};if(cameraPassword.value)params.password=cameraPassword.value;await mediaOperation('screen.stream.set',params);cameraPassword.value='';await cameraRefresh();},{id:'screenCameraSave'}),button('screen.camera_start',async()=>{await mediaOperation('screen.stream.start');await cameraRefresh();},{id:'screenCameraStart'}),button('screen.camera_stop',async()=>{await mediaOperation('screen.stream.stop');await cameraRefresh();},{id:'screenCameraStop'}),button('screen.refresh',()=>cameraRefresh(),{id:'screenCameraRefresh'}),button('screen.camera_add_page',addCameraPage,{id:'screenCameraAddPage'})),cameraState);cameraSection.id='screenCamera';
+const cameraSection=section('screen.camera',h('p',{class:'help',i18n:'screen.camera_help'}),h('p',{class:'help',i18n:'screen.camera_layout_help'}),fieldRow('screen.camera_url',cameraUrl),fieldRow('screen.camera_user',cameraUser),fieldRow('screen.camera_password',cameraPassword),h('div',{class:'row'},fieldRow('screen.media_width',cameraWidth),fieldRow('screen.media_height',cameraHeight),fieldRow('screen.camera_fps',cameraFps)),fieldRow('screen.camera_tls',cameraTls),h('div',{class:'row'},button('screen.load',()=>cameraRefresh(true),{id:'screenCameraLoad'}),button('common.save',async()=>{const params={url:cameraUrl.value,username:cameraUser.value,width:Number(cameraWidth.value),height:Number(cameraHeight.value),fps:Number(cameraFps.value),verify_tls:cameraTls.checked,enabled:true};if(cameraPassword.value)params.password=cameraPassword.value;await mediaOperation('screen.stream.set',params);cameraPassword.value='';await cameraRefresh();},{id:'screenCameraSave'}),button('screen.camera_start',async()=>{await mediaOperation('screen.stream.start');await cameraRefresh();},{id:'screenCameraStart'}),button('screen.camera_stop',async()=>{await mediaOperation('screen.stream.stop');await cameraRefresh();},{id:'screenCameraStop'}),button('screen.refresh',()=>cameraRefresh(),{id:'screenCameraRefresh'}),button('screen.edit_layout',editCameraLayout,{id:'screenCameraEditLayout'}),button('screen.camera_add_page',addCameraPage,{id:'screenCameraAddPage'})),cameraState);cameraSection.id='screenCamera';
 const linkMode=select([['fixed','screen.link_fixed'],['auto','screen.link_auto']],'fixed'),linkRate=select([115200,230400,460800,921600].map(n=>[n,'screen.rate_'+n]),115200),linkMaximum=select([115200,230400,460800,921600].map(n=>[n,'screen.rate_'+n]),921600),linkApply=input('','checkbox',{id:'screenLinkApply'}),linkState=h('p',{class:'help',id:'screenLinkState',role:'status'});
 linkMode.id='screenLinkMode';linkRate.id='screenLinkRate';linkMaximum.id='screenLinkMaximum';
 async function linkRefresh(load=false){const d=await command('screen.link.get');if(load){linkMode.value=d.mode;linkRate.value=d.rate;linkMaximum.value=d.max_rate;}linkState.textContent=t('screen.link_status',{rate:d.actual_rate,state:d.state,errors:d.crc_errors,fallbacks:d.fallbacks});}
@@ -810,5 +875,5 @@ for(const [key,sections]of Object.entries(screenTabs)){
  b.onclick=()=>showScreenTab(key);b.onkeydown=e=>{const keys=Object.keys(screenTabs),i=keys.indexOf(key);if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){e.preventDefault();showScreenTab(keys[e.key==='Home'?0:e.key==='End'?keys.length-1:(i+(e.key==='ArrowRight'?1:keys.length-1))%keys.length],true);}};tabBar.append(b);
 }
 root.append(h('h2',{i18n:'screen.title_main'}),tabBar,tabPanels);
-window.ScreenUI={status(s){root.hidden=s.hardware_model!=='BRY88BBA15G';if(root.hidden)return;deviceKey=s.device_id||s.id||deviceKey;const capsBefore=lastStatus?.capabilities;lastStatus=s.screen||{};if(!remotePageBusy)remotePageData=lastStatus.page;renderRemotePage();if(!diagBusy)diagStart.disabled=diagRead.disabled=!(lastStatus.capabilities&524288);pushSection.hidden=cameraSection.hidden=!(lastStatus.capabilities&4194304);linkSection.hidden=!(lastStatus.capabilities&16777216);pushSource.hidden=!(lastStatus.capabilities&33554432);addType.querySelector('option[value="8"]').disabled=!(lastStatus.capabilities&8388608);if(capsBefore!==lastStatus.capabilities){componentForm();renderAppearance();}fontUpload.disabled=appearanceBusy||!(lastStatus.capabilities&16384);if(appearanceSection.hidden===appearanceSupported())renderAppearance();moduleData=lastStatus.module;renderModule();renderCalibration(lastStatus.calibration);if(policyPending&&!policyDirty&&lastStatus.display?.applied_revision===policyPending){policyState.textContent=t('screen.policy_applied',{revision:policyPending});policyPending=0;}info.textContent=t(lastStatus.extension_supported?'screen.extension':'screen.factory')+' · '+t('screen.revisions',{saved:lastStatus.layout_revision||0,applied:lastStatus.mcu_layout_revision||0});if(!firmwareBusy&&!firmwareMessage)otaState.textContent=lastStatus.ota?.state||'';renderRecovery(lastStatus.recovery);renderStartup(lastStatus.startup);applyBrightnessData({settings:lastStatus.settings,request:lastStatus.settings_request,brightness:lastStatus.brightness});},load:loadLayout,enter:async()=>{if(!scene&&!loading)await loadLayout();},loadBrightness,loadPolicy,loadStartup,undo};
+window.ScreenUI={status(s){root.hidden=s.hardware_model!=='BRY88BBA15G';if(root.hidden)return;deviceKey=s.device_id||s.id||deviceKey;const capsBefore=lastStatus?.capabilities;lastStatus=s.screen||{};updateHchoPreview(s);if(!remotePageBusy)remotePageData=lastStatus.page;renderRemotePage();if(!diagBusy)diagStart.disabled=diagRead.disabled=!(lastStatus.capabilities&524288);pushSection.hidden=cameraSection.hidden=!(lastStatus.capabilities&4194304);linkSection.hidden=!(lastStatus.capabilities&16777216);pushSource.hidden=!(lastStatus.capabilities&33554432);addType.querySelector('option[value="8"]').disabled=!(lastStatus.capabilities&8388608);if(capsBefore!==lastStatus.capabilities){componentForm();renderAppearance();}fontUpload.disabled=appearanceBusy||!(lastStatus.capabilities&16384);if(appearanceSection.hidden===appearanceSupported())renderAppearance();moduleData=lastStatus.module;renderModule();renderCalibration(lastStatus.calibration);if(policyPending&&!policyDirty&&lastStatus.display?.applied_revision===policyPending){policyState.textContent=t('screen.policy_applied',{revision:policyPending});policyPending=0;}info.textContent=t(lastStatus.extension_supported?'screen.extension':'screen.factory')+' · '+t('screen.revisions',{saved:lastStatus.layout_revision||0,applied:lastStatus.mcu_layout_revision||0});if(!firmwareBusy&&!firmwareMessage)otaState.textContent=lastStatus.ota?.state||'';renderRecovery(lastStatus.recovery);renderStartup(lastStatus.startup);applyBrightnessData({settings:lastStatus.settings,request:lastStatus.settings_request,brightness:lastStatus.brightness});},load:loadLayout,enter:async()=>{if(!scene&&!loading)await loadLayout();},loadBrightness,loadPolicy,loadStartup,undo};
 })();
