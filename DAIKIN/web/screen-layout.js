@@ -31,7 +31,10 @@ function encode(s){
   const hide=it.hide_title??0;if(![0,1,false,true].includes(hide))throw Error(t('screen.invalid'));
   const mode=it.value_mode??0;if(!num(mode)||mode<0||mode>2||(mode&&it.type!==1)||(mode===2&&![4,6].includes(it.binding)))throw Error(t('screen.invalid'));
   if((![chart,hours,series,b2,b3,add].every(num)||chart<0||chart>6||![0,1,6,24].includes(hours)||series<0||series>3||b2<0||b2>6||b3<0||b3>6||add<0||add>1||(isChart(it)&&[4,5,6].includes(chart)&&(it.binding!==6||!add))))throw Error(t('screen.invalid'));
-  if(isChart(it)&&it.binding!==6&&([it.binding,...([1,2].includes(chart)?[b2,...(series===3?[b3]:[])]:[])].some(b=>b===5||b===6)||(chart===2&&series===3&&new Set([it.binding,b2,b3]).size>2)))throw Error(t('screen.chart_bindings'));
+  if(isChart(it)&&it.binding!==6&&[1,2].includes(chart)){
+   const bindings=series===3?[it.binding,b2,b3]:[it.binding,b2];
+   if(bindings.includes(6)||(chart===2&&new Set(bindings).size>2))throw Error(t('screen.chart_bindings'));
+  }
   ids.add(it.id);for(let y=it.y;y<it.y+it.h;y++)for(let x=it.x;x<it.x+it.w;x++){const k=y*4+x;if(cells[it.page].has(k))throw Error(t('screen.overlap'));cells[it.page].add(k);}
   const a=304+288*i;v.setUint16(a,it.id,true);data.set([it.page,it.type,it.binding,it.x,it.y,it.w,it.h,it.source],a+2);put(data,a+16,49,it.title);put(data,a+65,17,it.unit);
   {data.set([chart,hours,series,b2,b3,add],a+10);put(data,a+88,193,it.text||'',true);data[a+82]=mode;data[a+83]=+hide;v.setUint16(a+84,points,true);data[a+86]=it.image_source??0;data[a+87]=it.image_fit??0;}

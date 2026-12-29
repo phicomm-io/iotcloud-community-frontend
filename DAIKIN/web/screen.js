@@ -193,14 +193,33 @@ const save=button('screen.save_device',async()=>{
 },{id:'screenSave',class:'btn primary'});
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let palette=['#b7dca5','#8ebfcd','#dcb981'];const readings=['23.6','48','628','12','优','--','36'];
-const unitNames=['°C','%','ppm','µg/m³','ppb','','W'];
-const stockLabels={'时钟':'Clock','空气数据':'Air quality','变化趋势':'Trends','户外天气':'Outdoor weather','提醒事项':'Reminders','外部数据':'External data','外部统计':'External statistics','组合概览':'Overview','温度':'Temperature','湿度':'Humidity','甲醛':'HCHO','优':'Good','良':'Fair','差':'Poor'};
+const unitNames=['°C','%','ppm','µg/m³','ppb','mg/m³','W'];
+const stockLabels={'时钟':'Clock','空气数据':'Air quality','变化趋势':'Trends','户外天气':'Outdoor weather','提醒事项':'Reminders','外部数据':'External data','外部统计':'External statistics','组合概览':'Overview','温度':'Temperature','湿度':'Humidity','甲醛':'HCHO','预热中':'Warming','故障':'Fault','优':'Good','良':'Fair','差':'Poor'};
 const screenText=s=>appearance.language==='en'?(stockLabels[s]||s):s;
 const bindingName=b=>b===6?t('screen.external'):t('m.'+['temperature','humidity','co2','pm25','tvoc','formaldehyde'][b]);
+let hchoState;
+function updateHchoPreview(s){
+ const sample=s.sensors?.formaldehyde,status=s.screen?.status,state=status?.hcho_status;
+ // Screen snapshots use hundredths of mg/m³. The sensor feed is already in mg/m³.
+ const readable=state===0x51||state===0x57;
+ const value=sample?sample.value:status?.hcho/100;
+ const valid=sample?sample.valid===true&&(state==null||readable):readable;
+ const text=s.formaldehyde_present!==false&&valid&&Number.isFinite(value)&&value>=0.01&&value<=0.5?value.toFixed(2):'--';
+ if(state===hchoState&&text===readings[5])return;
+ hchoState=state;readings[5]=text;
+ for(const it of scene?.items||[]){
+  if(it.page!==page||![it.binding,it.binding2,it.binding3].includes(5))continue;
+  const tile=grid.querySelector(`[data-component="${it.id}"]`);
+  tile?.querySelector('.screen-number-content,.screen-widget-chart')?.replaceWith(...preview(it));
+ }
+}
 function previewChart(it){
  const pc=A.resolve(appearance),wc=A.widgetColors(appearance,it);palette=[pc.chartA,pc.chartB,pc.chartC];
  const mode=it.chart??0,count=[0,3].includes(mode)?1:Math.max(2,it.series_count||2),w=it.w*screenGeometry.column-screenGeometry.gap,hh=it.h*screenGeometry.row-screenGeometry.gap,compact=it.h<4,x0=compact?119:94,y0=compact?20:it.hide_title?20:72,x1=w-12,y1=compact?hh-48:hh-140;
+ const bindings=[it.binding,it.binding2??0,it.binding3??0],hcho=k=>it.binding!==6&&bindings[k]===5;
  const vals=Array.from({length:count},(_,k)=>Array.from({length:it.binding!==6?(it.points||32):12},(_,i)=>Math.round(30+k*18+15*Math.sin(i*.7+k)))),max=[4,5].includes(mode)?220:100;
+ const tick=(k,n)=>hcho(k)?(n/max*0.5).toFixed(2):n;
+ const latest=k=>hcho(k)?readings[5]:vals[k].at(-1);
  const xx=i=>x0+(x1-x0)*i/(vals[0].length-1),yy=v=>y1-(y1-y0)*v/max,base=Array(vals[0].length).fill(0);let shapes='';
  if(mode===6){let a=-90;const total=vals.reduce((s,v)=>s+v.at(-1),0);for(let k=0;k<count;k++){const b=a+vals[k].at(-1)/total*359.999,point=angle=>[(compact?(x0+x1)/2:w/2)+(compact?68:95)*Math.cos(angle*Math.PI/180),(compact?y0+80:y0+105)+(compact?68:95)*Math.sin(angle*Math.PI/180)],p=point(a),q=point(b);shapes+=`<path d="M${p} A${compact?68:95} ${compact?68:95} 0 ${b-a>180?1:0} 1 ${q}" fill="none" stroke="${palette[k]}" stroke-width="${compact?24:38}"/>`;a=b;}}
  else for(let k=0;k<count;k++){
@@ -210,12 +229,12 @@ function previewChart(it){
   else shapes+=`<polyline points="${v.map((n,i)=>`${xx(i)},${yy(n)}`).join(' ')}" fill="none" stroke="${palette[k]}" stroke-width="4" ${mode===2&&k?'stroke-dasharray="8 6"':''}/>`;
   if([4,5].includes(mode))v.forEach((n,i)=>base[i]+=n);
  }
- const labels=vals.map((v,k)=>[4,5,6].includes(mode)?[t('screen.lighting'),t('screen.cooling'),t('screen.appliances')][k]:bindingName([it.binding,it.binding2??0,it.binding3??0][k]));
- const unit=k=>[4,5,6].includes(mode)?'W':unitNames[[it.binding,it.binding2??0,it.binding3??0][k]];
+ const labels=vals.map((v,k)=>[4,5,6].includes(mode)?[t('screen.lighting'),t('screen.cooling'),t('screen.appliances')][k]:hcho(k)?screenText('甲醛'):bindingName(bindings[k]));
+ const unit=k=>[4,5,6].includes(mode)?'W':unitNames[bindings[k]];
  const axes=new Set(Array.from({length:count},(_,k)=>unit(k))).size;
  const legendColor=k=>appearance.items[it.id]?.body||palette[k],valueColor=k=>appearance.items[it.id]?.value||palette[k];
- const legend=compact?(count===1?`<text x="12" y="116" font-size="48" fill="${valueColor(0)}">${vals[0].at(-1)}</text><text x="12" y="162" font-size="24" fill="${wc.unit}">${esc(unit(0))}</text>`:vals.map((v,k)=>`<text x="12" y="${70+k*(hh-62)/count}" font-size="20" fill="${legendColor(k)}">${esc(labels[k])}</text><text x="12" y="${96+k*(hh-62)/count}" font-size="20" fill="${wc.value}">${v.at(-1)} ${esc(unit(k))}</text>`).join('')):vals.map((v,k)=>`<text x="12" y="${hh-86+k*32}" font-size="${axes>2?24:28}" fill="${legendColor(k)}">${esc(labels[k])} ${v.at(-1)} ${esc(unit(k))}${axes>2?' [0–'+max+']':''}</text>`).join('');
- return `<svg data-unit-axes="${axes}" viewBox="0 0 ${w} ${hh}" aria-hidden="true" data-chart-layout="${compact?'strip':'full'}"><text x="12" y="38" fill="${wc.title}" font-size="${compact?28:32}">${esc(it.hide_title?'':compact?screenText(it.title).slice(0,12):screenText(it.title))}</text>${mode!==6?`<path d="M${x0} ${y0}V${y1}H${x1}" stroke="${pc.line}" fill="none"/>${compact?'':`<text x="12" y="${y0+20}" font-size="28" fill="${wc.unit}">${max}</text><text x="12" y="${y1}" font-size="28" fill="${wc.unit}">0</text>`}`:''}${shapes}${legend}<text x="${x1}" y="${compact?hh-12:hh-112}" text-anchor="end" font-size="24" fill="${wc.unit}">${it.hours||24}h</text></svg>`;
+ const legend=compact?(count===1?`<text x="12" y="116" font-size="${hcho(0)?40:48}" fill="${valueColor(0)}">${latest(0)}</text><text x="12" y="162" font-size="24" fill="${wc.unit}">${esc(unit(0))}</text>`:vals.map((v,k)=>`<text x="12" y="${70+k*(hh-62)/count}" font-size="20" fill="${legendColor(k)}">${esc(labels[k])}</text><text x="12" y="${96+k*(hh-62)/count}" font-size="${hcho(k)?17:20}" fill="${wc.value}">${latest(k)} ${esc(unit(k))}</text>`).join('')):vals.map((v,k)=>`<text x="12" y="${hh-86+k*32}" font-size="${axes>2?24:28}" fill="${legendColor(k)}">${esc(labels[k])} ${latest(k)} ${esc(unit(k))}${axes>2?` [${tick(k,0)}–${tick(k,max)}]`:''}</text>`).join('');
+ return `<svg data-unit-axes="${axes}" viewBox="0 0 ${w} ${hh}" aria-hidden="true" data-chart-layout="${compact?'strip':'full'}"><text x="12" y="38" fill="${wc.title}" font-size="${compact?28:32}">${esc(it.hide_title?'':compact?screenText(it.title).slice(0,12):screenText(it.title))}</text>${mode!==6?`<path d="M${x0} ${y0}V${y1}H${x1}" stroke="${pc.line}" fill="none"/>${compact?'':`<text x="12" y="${y0+20}" font-size="28" fill="${wc.unit}">${tick(0,max)}</text><text x="12" y="${y1}" font-size="28" fill="${wc.unit}">${tick(0,0)}</text>`}`:''}${shapes}${legend}<text x="${x1}" y="${compact?hh-12:hh-112}" text-anchor="end" font-size="24" fill="${wc.unit}">${it.hours||24}h</text></svg>`;
 }
 const fontContext=document.createElement('canvas').getContext('2d');
 function textWidth(text,size){if(!fontContext)return text.length*size*.65;fontContext.font=`${size}px "DejaVu Sans",sans-serif`;return fontContext.measureText(text).width;}
@@ -262,10 +281,24 @@ function weatherPreview(it){
  return body;
 }
 function preview(it){
- const tvocNumber=it.binding===4&&it.value_mode===1,grade=it.value_mode===2||(it.binding===4&&!tvocNumber),full=it.w===4&&it.h===6,label=h('span',{class:'screen-widget-label'},it.hide_title||(full&&it.title===scene.pages[page].title)?'':screenText(it.title)),value=h('strong',{class:'screen-widget-value'+([2,3,4].includes(it.binding)?' accent':'')},tvocNumber?'375':grade?screenText('优'):readings[it.binding]||'--'),unit=h('span',{class:'screen-widget-unit'},grade?'':tvocNumber?'ppb':it.unit||unitNames[it.binding]||'');
  if(isChart(it)){const svg=h('div',{class:'screen-widget-chart'});svg.innerHTML=previewChart(it);return [svg];}
  if(it.type===0)return it.h===1?[compactPreview(it,true)]:[h('strong',{class:'screen-widget-clock'+(it.w<4?' half':'')},'18:42'),h('span',{class:'screen-widget-date'},appearance.language==='en'?'Nov 6 · Fri':'11月6日  周五')];
- if(it.type===1)return [numberPreview(it,it.hide_title?'':screenText(it.title),unit.textContent,value.textContent)];
+ if(it.type===1){
+  const title=it.hide_title?'':screenText(it.title);
+  if(it.binding===5){
+   const value=hchoState===0x56?screenText('预热中'):hchoState===0x52?screenText('故障'):readings[5];
+   const card=numberPreview(it,title,readings[5]==='--'?'':unitNames[5],value);
+   if(hchoState===0x52)card.style.setProperty('--component-value','var(--appearance-danger)');
+   else if(readings[5]==='--')card.style.setProperty('--component-value','var(--screen-muted)');
+   else if(hchoState===0x57)card.style.setProperty('--component-value','#848284');
+   return [card];
+  }
+  const tvocNumber=it.binding===4&&it.value_mode===1,grade=it.value_mode===2||(it.binding===4&&!tvocNumber);
+  const value=tvocNumber?'375':grade?screenText('优'):readings[it.binding]||'--';
+  const unit=grade?'':tvocNumber?'ppb':it.unit||unitNames[it.binding]||'';
+  return [numberPreview(it,title,unit,value)];
+ }
+ const full=it.w===4&&it.h===6,label=h('span',{class:'screen-widget-label'},it.hide_title||(full&&it.title===scene.pages[page].title)?'':screenText(it.title));
  if(it.type===2)return [...(it.hide_title?[]:[label]),h('span',{class:'screen-widget-body'},it.text||'--')];
  if(it.type===6)return [weatherPreview(it)];
  if(it.type===8){const edge=it.x===0&&it.w===4,pad=edge&&it.h===6?0:12,hpad=edge?0:12;const content=h('div',{class:'screen-camera-preview',style:'position:absolute;inset:'+((pad+(it.hide_title?0:48))/(it.h*screenGeometry.row-screenGeometry.gap)*100)+'% '+(hpad/(edge?480:it.w*screenGeometry.column-screenGeometry.gap)*100)+'% '+(pad/(it.h*screenGeometry.row-screenGeometry.gap)*100)+'%'}),image=h('img',{alt:t('screen.type.image'),style:'width:100%;height:100%;object-fit:'+(it.image_fit?'cover':'contain')+';object-position:'+(it.image_fit?'center':'center top')});image.src='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240"><path fill="#365f69" d="M0 0h320v240H0z"/><path fill="#89ad84" d="M0 0h160v120H0zM160 120h160v120H160z"/></svg>');content.append(image);return [...(it.hide_title?[]:[label]),content];}
@@ -842,5 +875,5 @@ for(const [key,sections]of Object.entries(screenTabs)){
  b.onclick=()=>showScreenTab(key);b.onkeydown=e=>{const keys=Object.keys(screenTabs),i=keys.indexOf(key);if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){e.preventDefault();showScreenTab(keys[e.key==='Home'?0:e.key==='End'?keys.length-1:(i+(e.key==='ArrowRight'?1:keys.length-1))%keys.length],true);}};tabBar.append(b);
 }
 root.append(h('h2',{i18n:'screen.title_main'}),tabBar,tabPanels);
-window.ScreenUI={status(s){root.hidden=s.hardware_model!=='BRY88BBA15G';if(root.hidden)return;deviceKey=s.device_id||s.id||deviceKey;const capsBefore=lastStatus?.capabilities;lastStatus=s.screen||{};if(!remotePageBusy)remotePageData=lastStatus.page;renderRemotePage();if(!diagBusy)diagStart.disabled=diagRead.disabled=!(lastStatus.capabilities&524288);pushSection.hidden=cameraSection.hidden=!(lastStatus.capabilities&4194304);linkSection.hidden=!(lastStatus.capabilities&16777216);pushSource.hidden=!(lastStatus.capabilities&33554432);addType.querySelector('option[value="8"]').disabled=!(lastStatus.capabilities&8388608);if(capsBefore!==lastStatus.capabilities){componentForm();renderAppearance();}fontUpload.disabled=appearanceBusy||!(lastStatus.capabilities&16384);if(appearanceSection.hidden===appearanceSupported())renderAppearance();moduleData=lastStatus.module;renderModule();renderCalibration(lastStatus.calibration);if(policyPending&&!policyDirty&&lastStatus.display?.applied_revision===policyPending){policyState.textContent=t('screen.policy_applied',{revision:policyPending});policyPending=0;}info.textContent=t(lastStatus.extension_supported?'screen.extension':'screen.factory')+' · '+t('screen.revisions',{saved:lastStatus.layout_revision||0,applied:lastStatus.mcu_layout_revision||0});if(!firmwareBusy&&!firmwareMessage)otaState.textContent=lastStatus.ota?.state||'';renderRecovery(lastStatus.recovery);renderStartup(lastStatus.startup);applyBrightnessData({settings:lastStatus.settings,request:lastStatus.settings_request,brightness:lastStatus.brightness});},load:loadLayout,enter:async()=>{if(!scene&&!loading)await loadLayout();},loadBrightness,loadPolicy,loadStartup,undo};
+window.ScreenUI={status(s){root.hidden=s.hardware_model!=='BRY88BBA15G';if(root.hidden)return;deviceKey=s.device_id||s.id||deviceKey;const capsBefore=lastStatus?.capabilities;lastStatus=s.screen||{};updateHchoPreview(s);if(!remotePageBusy)remotePageData=lastStatus.page;renderRemotePage();if(!diagBusy)diagStart.disabled=diagRead.disabled=!(lastStatus.capabilities&524288);pushSection.hidden=cameraSection.hidden=!(lastStatus.capabilities&4194304);linkSection.hidden=!(lastStatus.capabilities&16777216);pushSource.hidden=!(lastStatus.capabilities&33554432);addType.querySelector('option[value="8"]').disabled=!(lastStatus.capabilities&8388608);if(capsBefore!==lastStatus.capabilities){componentForm();renderAppearance();}fontUpload.disabled=appearanceBusy||!(lastStatus.capabilities&16384);if(appearanceSection.hidden===appearanceSupported())renderAppearance();moduleData=lastStatus.module;renderModule();renderCalibration(lastStatus.calibration);if(policyPending&&!policyDirty&&lastStatus.display?.applied_revision===policyPending){policyState.textContent=t('screen.policy_applied',{revision:policyPending});policyPending=0;}info.textContent=t(lastStatus.extension_supported?'screen.extension':'screen.factory')+' · '+t('screen.revisions',{saved:lastStatus.layout_revision||0,applied:lastStatus.mcu_layout_revision||0});if(!firmwareBusy&&!firmwareMessage)otaState.textContent=lastStatus.ota?.state||'';renderRecovery(lastStatus.recovery);renderStartup(lastStatus.startup);applyBrightnessData({settings:lastStatus.settings,request:lastStatus.settings_request,brightness:lastStatus.brightness});},load:loadLayout,enter:async()=>{if(!scene&&!loading)await loadLayout();},loadBrightness,loadPolicy,loadStartup,undo};
 })();
